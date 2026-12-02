@@ -8,7 +8,7 @@ set -euo pipefail
 SERVICE="${ORBIT_BRIDGE_SERVICE:-orbit-bridge}"
 DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ENV_FILE="${ORBIT_BRIDGE_ENV:-$HOME/.config/orbit-bridge.env}"
-RUN_USER="${SUDO_USER:-$USER}"
+RUN_USER="${SUDO_USER:-${USER:-$(id -un)}}"
 NODE_BIN="$(command -v node || true)"
 
 [ -n "$NODE_BIN" ] || { echo "node not found on PATH" >&2; exit 1; }
