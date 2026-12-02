@@ -8,6 +8,10 @@
  *      ORBIT_PUBLISH_ENABLED (optional, "1" to allow artifact.publish)
  */
 import { spawn } from 'node:child_process';
+import { createHash } from 'node:crypto';
+import { mkdirSync, openSync, writeSync, closeSync, readFileSync, writeFileSync, unlinkSync } from 'node:fs';
+import { homedir } from 'node:os';
+import { join } from 'node:path';
 
 const BASE = (process.env.ORBIT_BASE || '').replace(/\/$/, '');
 const TOKEN = process.env.ORBIT_ARTIFACT_BRIDGE_TOKEN || process.env.ORBIT_TOKEN || '';
@@ -19,6 +23,39 @@ if (!BASE || !TOKEN || !CMD) {
   console.error('Missing ORBIT_BASE, ORBIT_ARTIFACT_BRIDGE_TOKEN or ORBIT_AGENT_CMD. See README.');
   process.exit(2);
 }
+
+
+// Exactly one bridge per (base, token). systemd handles restart; this guard makes
+// a second manual start a no-op instead of a duplicate poller.
+function acquireLock() {
+  const dir = join(process.env.XDG_CACHE_HOME || join(homedir(), '.cache'), 'orbit-bridge');
+  mkdirSync(dir, { recursive: true });
+  const id = createHash('sha256').update(`${BASE}|${TOKEN}`).digest('hex').slice(0, 16);
+  const file = join(dir, `bridge-${id}.lock`);
+  const write = () => writeFileSync(file, String(process.pid));
+  try {
+    const fd = openSync(file, 'wx');
+    writeSync(fd, String(process.pid));
+    closeSync(fd);
+  } catch (e) {
+    if (e.code !== 'EEXIST') throw e;
+    let pid = 0;
+    try { pid = Number(readFileSync(file, 'utf8').trim()); } catch {}
+    let alive = false;
+    if (pid > 0) { try { process.kill(pid, 0); alive = true; } catch {} }
+    if (alive) {
+      console.error(`orbit-bridge already running for this workspace (pid ${pid}); exiting.`);
+      process.exit(0);
+    }
+    write();
+  }
+  const release = () => {
+    try { if (readFileSync(file, 'utf8').trim() === String(process.pid)) unlinkSync(file); } catch {}
+  };
+  process.on('exit', release);
+  for (const sig of ['SIGINT', 'SIGTERM', 'SIGHUP']) process.on(sig, () => { release(); process.exit(0); });
+}
+acquireLock();
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const enc = encodeURIComponent;
@@ -227,7 +264,18 @@ async function publishAction(a, token) {
 }
 
 async function processAction(a) {
-  const claimed = await call(`/agent/actions/${enc(a.id)}/claim`, 'POST', {});
+  let claimed;
+  try {
+    claimed = await call(`/agent/actions/${enc(a.id)}/claim`, 'POST', {});
+  } catch (e) {
+    // Another poller won the claim (or the action was completed): skip, do not
+    // mark it failed. Only genuine errors propagate.
+    if (/-> 409|-> 410|already|claimed|not_found/i.test(e.message)) {
+      console.log(`skip ${a.id}: ${e.message}`);
+      return;
+    }
+    throw e;
+  }
   const token = claimed.claim_token || claimed.token;
   const handler = handlers[a.action];
   if (!handler) throw new Error(`no handler for ${a.action}`);
