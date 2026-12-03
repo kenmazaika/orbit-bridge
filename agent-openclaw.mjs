@@ -5,9 +5,25 @@
 // OpenClaw prints an envelope with `final`; the bridge reads `reply`.
 // On failure this exits non-zero so the bridge surfaces the real error text.
 import { spawn } from 'node:child_process';
-import { mkdtempSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { existsSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { tmpdir, homedir } from 'node:os';
 import { join } from 'node:path';
+
+const HOME = process.env.HOME || homedir();
+
+// systemd starts the bridge without the user's shell profile, so a bare
+// `openclaw` can be ENOENT while working fine in a terminal. Resolve an absolute
+// path first; ORBIT_OPENCLAW_BIN still wins when the user set it.
+function resolveBin() {
+  if (process.env.ORBIT_OPENCLAW_BIN) return process.env.ORBIT_OPENCLAW_BIN;
+  for (const c of [
+    join(HOME, '.npm-global/bin/openclaw'),
+    join(HOME, '.local/bin/openclaw'),
+    '/usr/local/bin/openclaw',
+    '/usr/bin/openclaw',
+  ]) if (existsSync(c)) return c;
+  return 'openclaw';
+}
 
 let prompt = '';
 process.stdin.setEncoding('utf8');
@@ -17,7 +33,7 @@ process.stdin.on('end', () => {
   const file = join(dir, 'prompt.txt');
   writeFileSync(file, prompt);
 
-  const bin = process.env.ORBIT_OPENCLAW_BIN || 'openclaw';
+  const bin = resolveBin();
   const args = ['agent', 'exec', '--json', '--message-file', file];
   if (process.env.ORBIT_OPENCLAW_MODEL) args.push('--model', process.env.ORBIT_OPENCLAW_MODEL);
 
@@ -27,7 +43,7 @@ process.stdin.on('end', () => {
   child.stdout.on('data', (d) => { out += d; });
   child.stderr.on('data', (d) => { err += d; });
   child.on('error', (e) => {
-    process.stderr.write(`openclaw spawn failed: ${e.message}\n`);
+    process.stderr.write(`openclaw spawn failed: ${e.message} (bin: ${bin})\n`);
     process.exit(1);
   });
   child.on('close', (code) => {

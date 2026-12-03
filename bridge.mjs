@@ -18,6 +18,7 @@ const TOKEN = process.env.ORBIT_ARTIFACT_BRIDGE_TOKEN || process.env.ORBIT_TOKEN
 const CMD = process.env.ORBIT_AGENT_CMD || '';
 const WORKER = process.env.ORBIT_BRIDGE_WORKER || 'orbit-bridge';
 const INTERVAL = Number(process.env.ORBIT_BRIDGE_INTERVAL_MS || 4000);
+const CHECK_ONLY = process.argv.includes('--check');
 
 if (!BASE || !TOKEN || !CMD) {
   console.error('Missing ORBIT_BASE, ORBIT_ARTIFACT_BRIDGE_TOKEN or ORBIT_AGENT_CMD. See README.');
@@ -55,7 +56,7 @@ function acquireLock() {
   process.on('exit', release);
   for (const sig of ['SIGINT', 'SIGTERM', 'SIGHUP']) process.on(sig, () => { release(); process.exit(0); });
 }
-acquireLock();
+if (!CHECK_ONLY) acquireLock();
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const enc = encodeURIComponent;
@@ -85,6 +86,9 @@ function runAgent(prompt, timeoutMs = 10 * 60 * 1000) {
     const timer = setTimeout(() => { child.kill('SIGKILL'); reject(new Error('agent timeout')); }, timeoutMs);
     child.stdout.on('data', (d) => { out += d; });
     child.stderr.on('data', (d) => { err += d; });
+    // A command that cannot be spawned exits before reading stdin; that EPIPE is
+    // the symptom, not the error worth reporting — `close` carries the real one.
+    child.stdin.on('error', () => {});
     child.on('error', reject);
     child.on('close', (code) => {
       clearTimeout(timer);
@@ -95,6 +99,88 @@ function runAgent(prompt, timeoutMs = 10 * 60 * 1000) {
     });
     child.stdin.end(prompt);
   });
+}
+
+
+// -------------------------------------------------------------- self-check ---
+// "Connected" has to mean the bridge can actually invoke the configured agent,
+// not that the worker answered HTTP 200. This runs the same spawn path real work
+// uses, with a cheap deterministic prompt, and records the outcome so the setup
+// step and the user can read a real answer instead of an inference.
+const SELFTEST_PROMPT = [
+  'This is an Orbit connection self-test. Do not use any tools.',
+  'Reply with exactly one JSON object: {"reply":"ready"}',
+].join(' ');
+
+function selfcheckPath() {
+  const dir = join(process.env.XDG_CACHE_HOME || join(homedir(), '.cache'), 'orbit-bridge');
+  mkdirSync(dir, { recursive: true });
+  return join(dir, 'selfcheck.json');
+}
+
+async function selfCheck({ timeoutMs = 180000 } = {}) {
+  const result = {
+    ok: false,
+    at: new Date().toISOString(),
+    worker: WORKER,
+    base: BASE,
+    agent_cmd: CMD,
+    node: process.version,
+    checks: {},
+  };
+
+  try {
+    const r = await call('/agent/actions');
+    result.checks.orbit_api = { ok: true, pending_requests: (r.requests || []).length };
+  } catch (e) {
+    result.checks.orbit_api = { ok: false, error: e.message };
+  }
+
+  try {
+    const out = await runAgent(SELFTEST_PROMPT, timeoutMs);
+    const reply = String(out?.reply ?? '').trim();
+    result.checks.agent_reply = reply
+      ? { ok: true, reply: reply.slice(0, 200) }
+      : { ok: false, error: 'agent returned an empty reply' };
+  } catch (e) {
+    result.checks.agent_reply = { ok: false, error: e.message };
+  }
+
+  result.ok = Object.values(result.checks).every((c) => c.ok === true);
+  return result;
+}
+
+function reportSelfCheck(result) {
+  const problems = Object.entries(result.checks)
+    .filter(([, c]) => !c.ok)
+    .map(([name, c]) => `${name}: ${c.error || 'failed'}`);
+  if (result.ok) {
+    console.log(`selfcheck ok (agent replied: ${result.checks.agent_reply.reply})`);
+  } else {
+    console.error(`selfcheck FAILED — ${problems.join(' | ')}`);
+  }
+  return problems;
+}
+
+async function writeSelfCheck(result) {
+  try {
+    writeFileSync(selfcheckPath(), JSON.stringify(result, null, 2));
+  } catch (e) {
+    console.error(`could not write selfcheck file: ${e.message}`);
+  }
+}
+
+if (CHECK_ONLY) {
+  selfCheck()
+    .then(async (result) => {
+      await writeSelfCheck(result);
+      process.stdout.write(JSON.stringify(result, null, 2) + '\n');
+      process.exit(result.ok ? 0 : 1);
+    })
+    .catch((e) => {
+      process.stdout.write(JSON.stringify({ ok: false, error: e.message }, null, 2) + '\n');
+      process.exit(1);
+    });
 }
 
 const JSON_RULES = `Return ONLY one JSON object, no prose outside it. Never claim work you did not do; if something failed, say so in "reply".`;
@@ -287,6 +373,11 @@ async function processAction(a) {
 
 async function main() {
   console.log(`orbit-bridge ${WORKER} -> ${BASE}`);
+  // Run in the service's own environment, before any work is claimed, so a
+  // broken spawn surfaces at setup instead of mid-conversation.
+  const check = await selfCheck().catch((e) => ({ ok: false, checks: { selfcheck: { ok: false, error: e.message } }, at: new Date().toISOString() }));
+  await writeSelfCheck(check);
+  reportSelfCheck(check);
   let backoff = INTERVAL;
   for (;;) {
     try {
@@ -307,4 +398,4 @@ async function main() {
   }
 }
 
-main();
+if (!CHECK_ONLY) main();
