@@ -8,7 +8,7 @@ import assert from 'node:assert/strict';
 process.env.ORBIT_BASE = 'https://orbit.example.com/api/v1';
 process.env.ORBIT_ARTIFACT_BRIDGE_TOKEN = 'orb_live_test';
 process.env.ORBIT_AGENT_CMD = 'true';
-const { workPrompt, workTranscript } = await import('../bridge.mjs');
+const { workPrompt, workTranscript, workState } = await import('../bridge.mjs');
 
 const state = {
   work: {
@@ -45,6 +45,20 @@ test('the prompt carries the conversation, the goal and the plan', () => {
   assert.match(p, /Say whether to fix it/, 'the accepted plan must reach it');
   assert.match(p, /Your agent hit this twice this week/, 'the genesis item must reach it');
   assert.match(p, /already have/, 'the prompt must say the agent already has the thread');
+});
+
+test('an HTML answer is an error, not an empty session', async () => {
+  // D20: the un-prefixed read 303'd to the auth page. Parsed as JSON that became
+  // `{}`, so the agent was told the session was empty while the human's words were
+  // sitting in it. It has to fail loudly instead.
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = async () => new Response('<!doctype html><title>Sign in</title>', {
+    status: 200, headers: { 'content-type': 'text/html; charset=utf-8' },
+  });
+  try {
+    const ctx = await workState({ work_id: 'work_1' });
+    assert.match(String(ctx.error), /expected JSON/);
+  } finally { globalThis.fetch = realFetch; }
 });
 
 test('a failed context fetch is stated, not silently skipped', () => {

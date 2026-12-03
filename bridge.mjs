@@ -80,8 +80,18 @@ async function call(path, method = 'GET', body) {
       'User-Agent': 'orbit-bridge/0.2',
     },
     body: body === undefined ? undefined : JSON.stringify(body),
+    redirect: 'follow',
   });
   const text = await res.text();
+  const type = String(res.headers.get('content-type') || '');
+  // A redirect that lands on an HTML page means the request never reached the API:
+  // the wrong base URL, a stale path, or auth. Parsing that HTML as {} was how a
+  // session read returned "no messages" and an empty queue looked like "no work" (D20).
+  if (!/json/i.test(type)) {
+    const where = res.url && !res.url.startsWith(BASE + path) ? ` (redirected to ${res.url.replace(/\?.*$/, '')})` : '';
+    throw new Error(`${method} ${path} -> ${res.status} ${type || 'no content-type'}${where}: expected JSON. ` +
+      `Check ORBIT_BASE (it must be the API root, e.g. https://orbit.example.com/api/v1).`);
+  }
   let data = {};
   try { data = JSON.parse(text || '{}'); } catch { data = { raw: text.slice(0, 300) }; }
   if (!res.ok) throw new Error(`${method} ${path} -> ${res.status} ${data.error || data.raw || ''}`);
@@ -544,6 +554,6 @@ async function main() {
   }
 }
 
-export { workPrompt, workTranscript, workAction, workSessionBlock };
+export { workPrompt, workTranscript, workAction, workSessionBlock, workState };
 
 if (RUN_MAIN && !CHECK_ONLY) main();
