@@ -60,13 +60,30 @@ A `200` with a `requests` array means the credential is live.
 
 1. `GET /api/v1/agent/actions` — find queued work for your workspace.
 2. `POST /api/v1/agent/actions/:id/claim` — take a lease.
-3. Run `ORBIT_AGENT_CMD` with the task; expect JSON.
-4. `POST /api/v1/work/:id/agent-result` (Work) or `/agent/actions/:id/complete` (other) — report the result.
-5. `POST /api/v1/workflows/sync` — publish the workflows your installed skills declare (at
+3. `GET /api/v1/work/:id` (Work only) — read the session: goal, genesis, plan and the
+   conversation so far. The queue item says *what* to do; the session says *what has been
+   said*, so a follow-up question is answered as a continuation instead of a fresh start.
+   If this read fails, the prompt says so and the agent is told to ask rather than guess.
+4. Run `ORBIT_AGENT_CMD` with the task; expect JSON.
+5. `POST /api/v1/work/:id/agent-result` (Work) or `/agent/actions/:id/complete` (other) — report the result.
+6. `POST /api/v1/workflows/sync` — publish the workflows your installed skills declare (at
    start and every five minutes), so the workspace's workflow picker matches what your agent
    can actually do.
 
 Claims are fenced: a bridge that loses its lease cannot complete the action, and duplicate completions are ignored server-side. The bridge is safe to restart.
+
+### Result contract
+
+A Work result tells Orbit what happened and who has the ball:
+
+```json
+{"reply":"...","plan":null,"interaction":null,"result":null,"continue":false,"state":"awaiting_feedback"}
+```
+
+`state` is one of `awaiting_direction` (a plan is proposed), `awaiting_feedback` (the human
+must read, answer or decide), or `completed` (the outcome is delivered). Use `working` only
+together with `continue: true`, where Orbit immediately queues the next turn; a `working`
+with no continuation is reported to the human as *needs your input*, never as a spinner.
 
 ## Skills and the workflow picker
 

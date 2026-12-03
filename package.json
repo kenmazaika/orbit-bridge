@@ -1,10 +1,18 @@
 {
   "name": "@orbit/bridge",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": false,
   "type": "module",
-  "description": "Reference runner for Orbit — polls actions, hands them to your agent, returns results.",
+  "description": "Reference runner for Orbit \u2014 polls actions, hands them to your agent, returns results.",
   "license": "Apache-2.0",
-  "bin": { "orbit-bridge": "./bridge.mjs" },
-  "engines": { "node": ">=20" }
+  "bin": {
+    "orbit-bridge": "./bridge.mjs"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "test": "node tests/work-prompt.test.mjs",
+    "check": "node --check bridge.mjs"
+  }
 }

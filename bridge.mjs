@@ -9,9 +9,10 @@
  */
 import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { mkdirSync, openSync, writeSync, closeSync, readFileSync, writeFileSync, unlinkSync } from 'node:fs';
+import { mkdirSync, openSync, writeSync, closeSync, readFileSync, writeFileSync, unlinkSync, realpathSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { discoverWorkflows } from './scripts/orbit-workflow-catalog.mjs';
 
 const BASE = (process.env.ORBIT_BASE || '').replace(/\/$/, '');
@@ -19,7 +20,15 @@ const TOKEN = process.env.ORBIT_ARTIFACT_BRIDGE_TOKEN || process.env.ORBIT_TOKEN
 const CMD = process.env.ORBIT_AGENT_CMD || '';
 const WORKER = process.env.ORBIT_BRIDGE_WORKER || 'orbit-bridge';
 const INTERVAL = Number(process.env.ORBIT_BRIDGE_INTERVAL_MS || 4000);
-const CHECK_ONLY = process.argv.includes('--check');
+// Running directly (systemd, `node bridge.mjs`) is different from being imported
+// by a test: only the former may start a poller or a self-check.
+function isEntryPoint() {
+  if (!process.argv[1]) return false;
+  try { return realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url)); }
+  catch { return false; }
+}
+const RUN_MAIN = isEntryPoint();
+const CHECK_ONLY = RUN_MAIN && process.argv.includes('--check');
 
 if (!BASE || !TOKEN || !CMD) {
   console.error('Missing ORBIT_BASE, ORBIT_ARTIFACT_BRIDGE_TOKEN or ORBIT_AGENT_CMD. See README.');
@@ -57,7 +66,7 @@ function acquireLock() {
   process.on('exit', release);
   for (const sig of ['SIGINT', 'SIGTERM', 'SIGHUP']) process.on(sig, () => { release(); process.exit(0); });
 }
-if (!CHECK_ONLY) acquireLock();
+if (RUN_MAIN && !CHECK_ONLY) acquireLock();
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const enc = encodeURIComponent;
@@ -223,17 +232,104 @@ const JSON_RULES = `Return ONLY one JSON object, no prose outside it. Never clai
 
 // ---------------------------------------------------------------- prompts ---
 
-function workPrompt(a) {
-  return `You are an agent working inside Orbit (${BASE}).
-Action: ${a.action}
-Work session: ${a.work_id || '(none)'}
-Task input:
-${JSON.stringify(a.input || a.payload || {}, null, 2)}
+// The queue item is deliberately thin: it carries the action, not the thread.
+// A work session's goal, genesis, plan and conversation live on the session, so
+// the bridge fetches them. Without this a follow-up like "is that worth fixing?"
+// reaches the agent with no idea what "that" is, and every turn looks amnesiac.
+async function workState(a) {
+  if (!a.work_id) return { error: 'no work id on this action' };
+  try {
+    return { state: await call(`/work/${enc(a.work_id)}`) };
+  } catch (e) {
+    return { error: e.message };
+  }
+}
 
-Respond with:
-{"reply":"<short markdown note>","plan":{"goal":"","rationale":"","steps":[{"title":"","detail":""}]},"interaction":null,"result":{"summary":"","verified":[],"links":[],"remaining":""},"state":"awaiting_direction|working|completed|awaiting_feedback"}
+/** Newest messages first, oldest dropped, so the most recent exchange always fits. */
+function workTranscript(state, budget = 24000) {
+  const msgs = Array.isArray(state?.messages) ? state.messages.slice(-24) : [];
+  if (!msgs.length) return '(no messages yet — this is the first turn of this session)';
+  const out = [];
+  let used = 0;
+  for (let i = msgs.length - 1; i >= 0; i -= 1) {
+    const m = msgs[i];
+    const tag = `[${m.role || 'system'}${m.kind && m.kind !== 'message' ? `/${m.kind}` : ''}]`;
+    const block = `${tag} ${String(m.text || '').slice(0, 4000)}`;
+    if (used + block.length > budget && out.length) {
+      out.unshift(`[${msgs.length - out.length} earlier messages omitted to fit the context budget]`);
+      break;
+    }
+    out.unshift(block);
+    used += block.length + 2;
+  }
+  return out.join('\n\n');
+}
 
-Rules: a planning action returns a 2-5 step plan with state "awaiting_direction"; an execution action does the work and returns a result with state "completed". Put verification in the final step. ${JSON_RULES}`;
+function workSessionBlock(state) {
+  const w = state?.work || {};
+  const g = w.genesis || null;
+  const genesis = g && (g.title || g.snapshot || g.body)
+    ? `GENESIS (where this session came from: ${g.type || 'source'})\n${g.title || w.title || ''}${g.url ? `\n${g.url}` : ''}${g.snapshot || g.body ? `\n<<<SOURCE\n${String(g.snapshot || g.body).slice(0, 8000)}\nSOURCE>>>` : ''}\n\n`
+    : '';
+  const plan = state?.currentPlan;
+  const planBlock = plan
+    ? `CURRENT PLAN (revision ${plan.revision || 1}, ${plan.status || 'proposed'})\nGoal: ${plan.goal || '(none)'}\n${(plan.steps || []).map((s, i) => `${i + 1}. [${s.status || 'pending'}] ${s.title || ''}${s.detail ? ` — ${s.detail}` : ''}`).join('\n')}${plan.rationale ? `\nRationale: ${plan.rationale}` : ''}\n\n`
+    : '(no plan yet)\n\n';
+  return { w, genesis, planBlock };
+}
+
+function workPrompt(a, ctx) {
+  const state = ctx?.state || null;
+  const mode = state?.work?.mode || a.mode || (a.action === 'work.plan' ? 'plan' : a.action === 'work.explore' ? 'explore' : 'execute');
+  const { w, genesis, planBlock } = workSessionBlock(state);
+  const transcript = workTranscript(state);
+  const input = a.input || a.payload || {};
+  // The queued reason is metadata for the runner; the human's words are in the transcript.
+  const { mode: _m, workflow: _w, title: _t, ...taskInput } = input;
+  const taskText = Object.keys(taskInput).length ? JSON.stringify(taskInput, null, 2) : '(none)';
+
+  const contextWarning = ctx?.error
+    ? `\nNOTE: the session context could not be loaded (${ctx.error}). You are seeing only this action. If you need the earlier thread, say so in your reply and set state to "awaiting_feedback" — do not guess and do not pretend to remember.\n`
+    : '';
+
+  const task = mode === 'plan'
+    ? `YOUR TASK — PLAN
+This session starts from the genesis above. Investigate before you plan: use your own tools to check whether it is still worth doing and what is missing, rather than paraphrasing the source into a checklist. Answer the person's actual question, then propose 2-5 concrete steps. Do not start external actions.`
+    : mode === 'explore'
+      ? `YOUR TASK — EXPLORE
+Think alongside the person. Respond to what they actually said in the conversation above, build on what is already settled, and say something they did not already know. Do not restate the brief. No plan, no artifact, no external actions.`
+      : `YOUR TASK — EXECUTE
+Do the work in this session now, and use the conversation above: the person's words, your own earlier replies, and the accepted plan are all context you already have. Never ask the person to repeat something that appears above. If something above answers their question, use it.`;
+
+  return `You are the agent working inside Orbit (${BASE}). You keep the thread: this session's genesis, plan and full conversation are below, so a follow-up question is a continuation, not a fresh start.
+
+SESSION
+Title: ${w.title || a.work_id || '(untitled)'}
+Goal: ${w.goal || '(not set)'}
+Mode: ${mode}
+State: ${w.state || '(unknown)'}
+
+${genesis}CONVERSATION SO FAR (oldest to newest; "user" is the human you are talking to)
+${transcript}
+
+${planBlock}THIS TURN
+Action: ${a.action}${a.reason ? ` (reason: ${a.reason})` : ''}
+Action input: ${taskText}
+${contextWarning}
+${task}
+
+WHAT TO RETURN
+${JSON_RULES}
+Return exactly one object:
+{"reply":"<what you found or did, in markdown, addressed to the human>","plan":{"goal":"","rationale":"","steps":[{"title":"","detail":""}]},"interaction":null,"result":{"summary":"","verified":[],"links":[],"remaining":""},"continue":false,"state":"awaiting_direction|awaiting_feedback|completed"}
+
+State rules:
+- plan: return a plan and state "awaiting_direction".
+- execute: do the work, put verification in the final step, state "completed" when the outcome is delivered.
+- If the ball is with the human — a genuine question, a decision only they can make, or a result they must read — use "awaiting_feedback". That is the normal ending for most turns.
+- Never return "working" unless you also set "continue": true, because Orbit shows "working" as an agent that is still busy.
+- Set "continue": true only when the next step needs no human input and should start immediately.
+- Keep the reply short and outcome-first. It is read in a chat pane, not a report viewer.`;
 }
 
 function artifactPrompt(a) {
@@ -310,14 +406,24 @@ const handlers = {
 };
 
 async function workAction(a, token) {
-  const out = await runAgent(workPrompt(a));
+  const ctx = await workState(a);
+  const out = await runAgent(workPrompt(a, ctx));
+  const plan = out.plan && typeof out.plan === 'object' ? out.plan : null;
+  const wantsContinue = out.continue === true;
+  // Contract, not preference: a turn that reports "working" without asking for a
+  // continuation leaves the UI spinning and the human uninformed. Default to the
+  // honest pause instead of the dead state.
+  let nextState = ['awaiting_direction', 'awaiting_feedback', 'awaiting_authorization', 'awaiting_manual', 'completed', 'working']
+    .includes(String(out.state)) ? String(out.state) : (plan ? 'awaiting_direction' : 'awaiting_feedback');
+  if (nextState === 'working' && !wantsContinue) nextState = 'awaiting_feedback';
   await call(`/work/${enc(a.work_id)}/agent-result`, 'POST', {
     actionId: a.id,
     reply: out.reply || '',
-    plan: out.plan || null,
+    plan,
     interaction: out.interaction || null,
     result: out.result || null,
-    state: out.state || 'working',
+    continue: wantsContinue,
+    state: nextState,
     token,
   });
 }
@@ -438,4 +544,6 @@ async function main() {
   }
 }
 
-if (!CHECK_ONLY) main();
+export { workPrompt, workTranscript, workAction, workSessionBlock };
+
+if (RUN_MAIN && !CHECK_ONLY) main();
