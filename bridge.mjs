@@ -104,7 +104,22 @@ async function call(path, method = 'GET', body) {
 // source of truth; Orbit stores a presentation copy. A scan that cannot read a skill
 // root must never erase the last good catalog, so an unreadable machine sends no
 // `complete` claim; a machine that really has no workflows does clear them.
-let lastCatalogSync = 0;
+/**
+ * What to say when no skill root could be read.
+ *
+ * The service is installed before the starter skills are, so this is the ordinary state of a first
+ * run, not a failure. A clean-room setup read the old wording ("found no readable skill root") as
+ * breakage, went hunting for a cause, and edited the unit's environment to repair something that
+ * was already fine. Name the places that were searched, and say what makes the result non-empty.
+ */
+export function noSkillsLine(roots = []) {
+  const paths = roots.map((r) => r.path).filter(Boolean);
+  return 'orbit workflows: no skills installed yet'
+    + (paths.length ? ` (looked in ${paths.join(', ')})` : '')
+    + '; the picker stays empty until at least one skill is installed';
+}
+
+let catalogSynced = false;
 
 async function syncWorkflowCatalog() {
   let catalog;
@@ -112,25 +127,38 @@ async function syncWorkflowCatalog() {
     catalog = discoverWorkflows();
   } catch (e) {
     console.error(`workflow scan failed (keeping previous catalog): ${e.message}`);
-    return;
+    return false;
   }
   const readable = catalog.roots.filter((r) => r.ok).length;
   if (!readable) {
-    console.error('workflow scan found no readable skill root; not clearing the catalog');
-    return;
+    console.log(noSkillsLine(catalog.roots));
+    return false;
   }
   try {
     const r = await call('/workflows/sync', 'POST', {
       workflows: catalog.workflows,
       complete: true,
     });
+    catalogSynced = true;
     console.log(`orbit workflows: synced ${catalog.workflows.length} (deactivated ${r.deactivated || 0})`);
     if (catalog.skipped.length) {
       console.error(`orbit workflows: skipped ${catalog.skipped.length} (${catalog.skipped.map((s) => `${s.skill}:${s.reason}`).join(', ')})`);
     }
+    return true;
   } catch (e) {
     console.error(`workflow sync failed (keeping previous catalog): ${e.message}`);
+    return false;
   }
+}
+
+// A fresh install is the one moment the catalog matters and the one moment it is likely empty:
+// the service starts before the skills are installed. Check every minute until the first success,
+// then settle into the ordinary cadence so a skill added later still shows up without a restart.
+const CATALOG_INTERVAL_MS = 5 * 60 * 1000;
+const CATALOG_WARMUP_MS = 60 * 1000;
+function scheduleCatalogSync() {
+  const delay = catalogSynced ? CATALOG_INTERVAL_MS : CATALOG_WARMUP_MS;
+  setTimeout(() => { void syncWorkflowCatalog().then(scheduleCatalogSync); }, delay).unref?.();
 }
 
 /** Run the agent command; it reads the prompt on stdin and prints one JSON object. */
@@ -533,7 +561,7 @@ async function main() {
   // Before any work can be claimed: a workspace with an empty picker looks broken
   // even when the agent is fine, so publish the catalog in the same startup window.
   await syncWorkflowCatalog();
-  setInterval(() => { void syncWorkflowCatalog(); }, 5 * 60 * 1000).unref?.();
+  scheduleCatalogSync();
   let backoff = INTERVAL;
   for (;;) {
     try {
