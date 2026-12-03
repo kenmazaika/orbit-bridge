@@ -15,9 +15,28 @@ SERVICE="${ORBIT_BRIDGE_SERVICE:-orbit-bridge}"
 DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ENV_FILE="${ORBIT_BRIDGE_ENV:-$HOME/.config/orbit-bridge.env}"
 RUN_USER="${SUDO_USER:-${USER:-$(id -un)}}"
-NODE_BIN="$(command -v node || true)"
+# systemd and non-login shells also miss nvm / Hermes-bundled node, so resolve it
+# the same way we resolve the agent: explicit PATH first, then known locations.
+find_node() {
+  local cand
+  command -v node 2>/dev/null && return 0
+  for cand in \
+    "$HOME/.local/bin/node" \
+    "$HOME/.npm-global/bin/node" \
+    "/usr/local/bin/node" \
+    "/usr/bin/node" \
+    "$HOME"/.nvm/versions/node/*/bin/node \
+    "$HOME"/.hermes/tools/node*/bin/node; do
+    [ -x "$cand" ] && { echo "$cand"; return 0; }
+  done
+  return 1
+}
+NODE_BIN="$(find_node || true)"
 
-[ -n "$NODE_BIN" ] || { echo "node not found on PATH" >&2; exit 1; }
+[ -n "$NODE_BIN" ] || {
+  echo "node not found. Install Node 20+ (nodejs.org, apt, or nvm) and re-run." >&2
+  exit 1
+}
 [ -f "$ENV_FILE" ] || {
   echo "missing env file: $ENV_FILE" >&2
   echo "write ORBIT_BASE, ORBIT_ARTIFACT_BRIDGE_TOKEN and ORBIT_AGENT_CMD there first" >&2
