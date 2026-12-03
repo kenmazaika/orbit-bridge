@@ -12,6 +12,7 @@ import { createHash } from 'node:crypto';
 import { mkdirSync, openSync, writeSync, closeSync, readFileSync, writeFileSync, unlinkSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
+import { discoverWorkflows } from './scripts/orbit-workflow-catalog.mjs';
 
 const BASE = (process.env.ORBIT_BASE || '').replace(/\/$/, '');
 const TOKEN = process.env.ORBIT_ARTIFACT_BRIDGE_TOKEN || process.env.ORBIT_TOKEN || '';
@@ -76,6 +77,41 @@ async function call(path, method = 'GET', body) {
   try { data = JSON.parse(text || '{}'); } catch { data = { raw: text.slice(0, 300) }; }
   if (!res.ok) throw new Error(`${method} ${path} -> ${res.status} ${data.error || data.raw || ''}`);
   return data;
+}
+
+// ------------------------------------------------------- workflow catalog ---
+// The workflow picker is built from the skills installed on this machine, so a new
+// workspace needs one sync before its owner opens it. Installed skill metadata is the
+// source of truth; Orbit stores a presentation copy. A scan that cannot read a skill
+// root must never erase the last good catalog, so an unreadable machine sends no
+// `complete` claim; a machine that really has no workflows does clear them.
+let lastCatalogSync = 0;
+
+async function syncWorkflowCatalog() {
+  let catalog;
+  try {
+    catalog = discoverWorkflows();
+  } catch (e) {
+    console.error(`workflow scan failed (keeping previous catalog): ${e.message}`);
+    return;
+  }
+  const readable = catalog.roots.filter((r) => r.ok).length;
+  if (!readable) {
+    console.error('workflow scan found no readable skill root; not clearing the catalog');
+    return;
+  }
+  try {
+    const r = await call('/workflows/sync', 'POST', {
+      workflows: catalog.workflows,
+      complete: true,
+    });
+    console.log(`orbit workflows: synced ${catalog.workflows.length} (deactivated ${r.deactivated || 0})`);
+    if (catalog.skipped.length) {
+      console.error(`orbit workflows: skipped ${catalog.skipped.length} (${catalog.skipped.map((s) => `${s.skill}:${s.reason}`).join(', ')})`);
+    }
+  } catch (e) {
+    console.error(`workflow sync failed (keeping previous catalog): ${e.message}`);
+  }
 }
 
 /** Run the agent command; it reads the prompt on stdin and prints one JSON object. */
@@ -378,6 +414,10 @@ async function main() {
   const check = await selfCheck().catch((e) => ({ ok: false, checks: { selfcheck: { ok: false, error: e.message } }, at: new Date().toISOString() }));
   await writeSelfCheck(check);
   reportSelfCheck(check);
+  // Before any work can be claimed: a workspace with an empty picker looks broken
+  // even when the agent is fine, so publish the catalog in the same startup window.
+  await syncWorkflowCatalog();
+  setInterval(() => { void syncWorkflowCatalog(); }, 5 * 60 * 1000).unref?.();
   let backoff = INTERVAL;
   for (;;) {
     try {
