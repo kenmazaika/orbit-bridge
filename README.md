@@ -62,8 +62,50 @@ A `200` with a `requests` array means the credential is live.
 2. `POST /api/v1/agent/actions/:id/claim` — take a lease.
 3. Run `ORBIT_AGENT_CMD` with the task; expect JSON.
 4. `POST /api/v1/work/:id/agent-result` (Work) or `/agent/actions/:id/complete` (other) — report the result.
+5. `POST /api/v1/workflows/sync` — publish the workflows your installed skills declare (at
+   start and every five minutes), so the workspace's workflow picker matches what your agent
+   can actually do.
 
 Claims are fenced: a bridge that loses its lease cannot complete the action, and duplicate completions are ignored server-side. The bridge is safe to restart.
+
+## Skills and the workflow picker
+
+A skill becomes an Orbit workflow by declaring it in its own front matter:
+
+```yaml
+---
+name: research-brief
+description: Turn a vague question into a scoped investigation brief.
+metadata:
+  orbit:
+    workflow: explore      # explore | artifact
+    label: Research Brief
+---
+```
+
+`workflow: artifact` may add `result:` — `review`, `revision`, `asset`, `publication` or
+`other` — which tells the artifact screen how to present the output. Skills without
+`metadata.orbit.workflow` are ignored; invalid declarations are reported in the log and skipped.
+
+The bridge reads the skill roots of the agent it drives:
+
+- `$OPENCLAW_WORKSPACE/skills` (default `~/.openclaw/workspace/skills`)
+- `$HERMES_HOME/skills` (default `~/.hermes/skills`)
+- any extra directories in `ORBIT_SKILL_DIRS`, colon-separated
+
+Check what it would publish without syncing anything:
+
+```bash
+node scripts/orbit-workflow-catalog.mjs
+```
+
+`skills/` ships three starters — `research-brief`, `document-review`, `working-draft` — plus
+`orbit` itself, which teaches the CLI commands. Copy them into your agent's skill directory,
+never overwriting a skill you have edited:
+
+```bash
+for s in skills/*/; do n=$(basename "$s"); [ -e "$DEST/$n" ] || cp -r "$s" "$DEST/"; done
+```
 
 ## Security
 
