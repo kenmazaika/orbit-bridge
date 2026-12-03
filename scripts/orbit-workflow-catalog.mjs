@@ -37,11 +37,21 @@ export const RESULT_KINDS = ['review', 'revision', 'asset', 'publication', 'othe
  * relocate either one, so the roots follow the same environment the installer follows.
  * A Hermes user must never need an OpenClaw install to see their own workflows.
  */
-export function defaultDirs(env = process.env) {
-  const openclawHome = env.OPENCLAW_STATE_DIR || join(homedir(), '.openclaw');
+export function defaultDirs(env = process.env, home = homedir()) {
+  const openclawHome = env.OPENCLAW_STATE_DIR || join(home, '.openclaw');
   const openclawWorkspace = env.OPENCLAW_WORKSPACE || join(openclawHome, 'workspace');
-  const hermesHome = env.HERMES_HOME || join(homedir(), '.hermes');
-  const dirs = [join(openclawWorkspace, 'skills'), join(hermesHome, 'skills')];
+  const hermesHome = env.HERMES_HOME || join(home, '.hermes');
+  const dirs = [
+    join(openclawWorkspace, 'skills'),
+    // An agent's own exec shell is not the install: OpenClaw's exec tool exports
+    // OPENCLAW_STATE_DIR pointing at a throwaway per-call directory, so a check run there
+    // computed a skills root that never exists and reported an empty catalog for a machine
+    // that has three skills installed. The default home stays in the list as a fallback;
+    // for the installed service it is the same path and dedupes away, so precedence is
+    // unchanged and skills found twice are deduped by name.
+    join(home, '.openclaw', 'workspace', 'skills'),
+    join(hermesHome, 'skills'),
+  ];
   for (const extra of String(env.ORBIT_SKILL_DIRS || '').split(':')) {
     if (extra.trim()) dirs.push(resolve(extra.trim()));
   }

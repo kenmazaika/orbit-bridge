@@ -62,3 +62,39 @@ test('the bridge retries a minute after a first run instead of waiting five', ()
   // the old wording survives only in the comment that explains why it changed
   assert.doesNotMatch(src, /console\.error\('workflow scan found no readable skill root/);
 });
+
+// D33: an agent's own exec shell exports a throwaway OPENCLAW_STATE_DIR (OpenClaw's exec tool
+// uses /tmp/openclaw-agent-exec-*), so STEP 6's `node scripts/orbit-workflow-catalog.mjs`
+// printed "Orbit workflows: 0" on a machine with three installed skills. A clean-room agent
+// read that as a broken sync, cleared the variables by hand and restarted the service, and the
+// setup report then documented that as a workaround. The catalog has to read the install, not
+// the shell the check ran in.
+test('a transient agent-exec state dir does not hide the installed skills', () => {
+  const home = mkdtempSync(join(tmpdir(), 'orbit-d33-'));
+  const skills = join(home, '.openclaw', 'workspace', 'skills');
+  for (const name of ['research-brief', 'document-review', 'working-draft']) {
+    mkdirSync(join(skills, name), { recursive: true });
+    writeFileSync(join(skills, name, 'SKILL.md'), [
+      '---',
+      `name: ${name}`,
+      'description: A starter workflow',
+      'metadata:',
+      '  orbit:',
+      '    workflow: explore',
+      '---',
+      '',
+    ].join('\n'));
+  }
+  const transient = { OPENCLAW_STATE_DIR: join(tmpdir(), 'openclaw-agent-exec-8rrBVZ') };
+  const found = discoverWorkflows(defaultDirs(transient, home));
+  assert.equal(found.workflows.length, 3, 'all three installed skills are still discovered');
+  assert.ok(found.workflows.every((w) => w.label), 'each one is described, not silently dropped');
+});
+
+test('an installed service keeps its own root first', () => {
+  const home = mkdtempSync(join(tmpdir(), 'orbit-d33b-'));
+  const dirs = defaultDirs({ OPENCLAW_STATE_DIR: join(home, '.openclaw') }, home);
+  assert.equal(dirs[0], join(home, '.openclaw', 'workspace', 'skills'));
+  assert.equal(dirs.filter((d) => d === join(home, '.openclaw', 'workspace', 'skills')).length, 1,
+    'the fallback dedupes away when it is the same path');
+});
