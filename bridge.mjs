@@ -335,7 +335,7 @@ function workPrompt(a, ctx) {
 This session starts from the genesis above. Investigate before you plan: use your own tools to check whether it is still worth doing and what is missing, rather than paraphrasing the source into a checklist. Answer the person's actual question, then propose 2-5 concrete steps. Do not start external actions.`
     : mode === 'explore'
       ? `YOUR TASK — EXPLORE
-Think alongside the person. Respond to what they actually said in the conversation above, build on what is already settled, and say something they did not already know. Do not restate the brief. No plan, no artifact, no external actions.`
+Think alongside the person. Respond to what they actually said in the conversation above, build on what is already settled, and say something they did not already know. Do not restate the brief. No plan, no external actions. If the person asks for the document itself, hand it over in this turn with the artifact field below — a draft inside the workspace is not an external action.`
       : `YOUR TASK — EXECUTE
 Do the work in this session now, and use the conversation above: the person's words, your own earlier replies, and the accepted plan are all context you already have. Never ask the person to repeat something that appears above. If something above answers their question, use it.`;
 
@@ -360,6 +360,12 @@ WHAT TO RETURN
 ${JSON_RULES}
 Return exactly one object:
 {"reply":"<what you found or did, in markdown, addressed to the human>","plan":{"goal":"","rationale":"","steps":[{"title":"","detail":""}]},"interaction":null,"result":{"summary":"","verified":[],"links":[],"remaining":""},"continue":false,"state":"awaiting_direction|awaiting_feedback|completed"}
+
+To hand over a document, add an "artifact" field alongside "reply":
+{"artifact":{"title":"<short title>","markdown":"<the whole document, in markdown>"}}
+- Use it whenever the person asked for the deliverable itself — "put it in an artifact", "draft it", "write it up". Do that in this turn. Do not ask permission for the thing you were just asked to do, and never say you will put it in Orbit later: if it is not in this object, it does not exist.
+- Write the document the person will read and mark up. If a fact is missing, use a visibly marked placeholder such as <next minor version> rather than inventing a plausible value.
+- Each artifact turn adds a version to the same document in this session, so "tighten the note" later is another "artifact" field holding the revised full text.
 
 State rules:
 - plan: return a plan and state "awaiting_direction".
@@ -430,6 +436,38 @@ Return:
 ${JSON_RULES}`;
 }
 
+// ------------------------------------------------------- work artifacts ---
+// A work turn can deliver the document itself. The server has the only honest path
+// already: POST /objects with work_session_id creates the artifact AND links it to
+// the session. Nothing called it, so "put the section and the note into an artifact"
+// got a promise, then a completed turn, and an empty Artifacts page (D38). The id is
+// derived from the session, so a later "tighten the note" adds a version to the same
+// document instead of leaving two half-drafts behind.
+function workArtifactId(a) {
+  const key = String(a?.work_id || '').replace(/[^A-Za-z0-9_-]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 40);
+  return key ? `work-${key}` : '';
+}
+
+export async function saveWorkArtifact(a, spec) {
+  const title = String(spec?.title || '').trim().slice(0, 200);
+  const markdown = String(spec?.markdown ?? spec?.content ?? '').trim();
+  if (!title) throw new Error('the artifact has no title');
+  if (!markdown) throw new Error('the artifact has no text');
+  const externalId = workArtifactId(a);
+  if (!externalId) throw new Error('this turn has no work session to attach an artifact to');
+  const created = await call('/objects', 'POST', {
+    kind: 'orbit.artifact', title, externalId, data: {}, work_session_id: a.work_id,
+  });
+  const id = created?.object?.externalId || created?.object?.id || externalId;
+  await call(`/objects/${enc(id)}/revisions`, 'POST', { content: markdown, source: 'agent' });
+  return { id, title, chars: markdown.length };
+}
+
+// The origin the human opens, so a result link is clickable from the chat pane.
+function appUrl(path) {
+  return `${BASE.replace(/\/api\/v1$/, '')}${path}`;
+}
+
 // --------------------------------------------------------------- handlers ---
 
 const handlers = {
@@ -447,6 +485,23 @@ async function workAction(a, token) {
   const ctx = await workState(a);
   const out = await runAgent(workPrompt(a, ctx));
   const plan = out.plan && typeof out.plan === 'object' ? out.plan : null;
+  // Deliverable first, action second: the artifact is created before the turn is
+  // reported complete, so a failure reaches the human in the same reply instead of
+  // after they were told the document exists.
+  let artifact = null;
+  if (out.artifact && typeof out.artifact === 'object') {
+    try { artifact = await saveWorkArtifact(a, out.artifact); }
+    catch (e) { artifact = { error: e.message }; }
+  }
+  let reply = String(out.reply || '');
+  if (artifact?.error) {
+    reply = `${reply}${reply ? '\n\n' : ''}The artifact could not be created (${artifact.error}), so nothing was saved to Artifacts — the text above is the only copy.`;
+  }
+  let result = out.result && typeof out.result === 'object' ? { ...out.result } : out.result;
+  if (artifact?.id) {
+    const link = { label: artifact.title, url: appUrl(`/artifacts/${encodeURIComponent(artifact.id)}`) };
+    result = { ...(result || {}), links: [ ...(Array.isArray(result?.links) ? result.links : []), link ] };
+  }
   const wantsContinue = out.continue === true;
   // Contract, not preference: a turn that reports "working" without asking for a
   // continuation leaves the UI spinning and the human uninformed. Default to the
@@ -456,10 +511,10 @@ async function workAction(a, token) {
   if (nextState === 'working' && !wantsContinue) nextState = 'awaiting_feedback';
   await call(`/work/${enc(a.work_id)}/agent-result`, 'POST', {
     actionId: a.id,
-    reply: out.reply || '',
+    reply,
     plan,
     interaction: out.interaction || null,
-    result: out.result || null,
+    result: result || null,
     continue: wantsContinue,
     state: nextState,
     token,
@@ -582,6 +637,6 @@ async function main() {
   }
 }
 
-export { workPrompt, workTranscript, workAction, workSessionBlock, workState };
+export { workPrompt, workTranscript, workAction, workSessionBlock, workState, workArtifactId };
 
 if (RUN_MAIN && !CHECK_ONLY) main();
