@@ -74,3 +74,15 @@ test('the transcript keeps the newest messages and stays bounded', () => {
   assert.ok(t.length < 30000, `transcript must stay bounded, got ${t.length}`);
   assert.ok(!/m0 / .test(t), 'oldest messages are the ones dropped');
 });
+
+// D40 follow-up: the contract used to say "completed when the outcome is delivered" while also
+// saying awaiting_feedback when the ball is with the human. An agent that delivered a fix and
+// closed with "commit when you're ready" read that as completed, and (before the server fix) the
+// human's answer was then refused. The prompt must make an invitation to act an explicit
+// awaiting_feedback case.
+test('an invitation to act is the ball being with the human', () => {
+  const p = workPrompt(state, { action: 'execute', input: '' }, { task: 'Fix it.' });
+  assert.match(p, /nothing is left for the human to do or answer/);
+  assert.match(p, /an invitation to act \(commit, publish, approve/);
+  assert.match(p, /asks the human anything, it is "awaiting_feedback", not "completed"/);
+});

@@ -81,7 +81,9 @@ A Work result tells Orbit what happened and who has the ball:
 ```
 
 `state` is one of `awaiting_direction` (a plan is proposed), `awaiting_feedback` (the human
-must read, answer or decide), or `completed` (the outcome is delivered). Use `working` only
+must read, answer, decide or act), or `completed` (the outcome is delivered and nothing is left
+for the human). A turn that delivers a result and then invites the human to do something —
+commit, publish, approve — is `awaiting_feedback`: the ball is with them. Use `working` only
 together with `continue: true`, where Orbit immediately queues the next turn; a `working`
 with no continuation is reported to the human as *needs your input*, never as a spinner.
 

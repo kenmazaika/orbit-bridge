@@ -369,8 +369,9 @@ To hand over a document, add an "artifact" field alongside "reply":
 
 State rules:
 - plan: return a plan and state "awaiting_direction".
-- execute: do the work, put verification in the final step, state "completed" when the outcome is delivered.
-- If the ball is with the human — a genuine question, a decision only they can make, or a result they must read — use "awaiting_feedback". That is the normal ending for most turns.
+- execute: do the work, put verification in the final step, state "completed" only when the outcome is delivered AND nothing is left for the human to do or answer.
+- If the ball is with the human — a genuine question, a decision only they can make, a result they must read, or an invitation to act (commit, publish, approve, "tell me when you're ready") — use "awaiting_feedback". That is the normal ending for most turns. An invitation to act is the ball being with the human.
+- When a turn delivers an outcome and then asks the human anything, it is "awaiting_feedback", not "completed". If you are unsure, choose "awaiting_feedback".
 - Never return "working" unless you also set "continue": true, because Orbit shows "working" as an agent that is still busy.
 - Set "continue": true only when the next step needs no human input and should start immediately.
 - Keep the reply short and outcome-first. It is read in a chat pane, not a report viewer.`;
