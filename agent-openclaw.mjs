@@ -8,6 +8,7 @@ import { spawn } from 'node:child_process';
 import { existsSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir, homedir } from 'node:os';
 import { join } from 'node:path';
+import { agentPayload } from './agent-payload.mjs';
 
 const HOME = process.env.HOME || homedir();
 
@@ -60,11 +61,14 @@ process.stdin.on('end', () => {
       process.stderr.write(`openclaw produced non-JSON: ${out.slice(0, 300)}\n`);
       process.exit(1);
     }
-    const reply = envelope.final ?? envelope.reply ?? envelope.text ?? '';
-    if (!reply) {
+    // `final` is the model's own text, not this adapter's contract: it still has to be
+    // parsed into the object the bridge prompt asked for, or every field but `reply`
+    // (plan, result, artifact) is lost between the model and Orbit.
+    const payload = agentPayload(envelope.final ?? envelope.reply ?? envelope.text ?? '');
+    if (!payload.reply) {
       process.stderr.write(`openclaw returned an empty reply (status ${envelope.status || 'unknown'})\n`);
       process.exit(1);
     }
-    process.stdout.write(JSON.stringify({ reply }));
+    process.stdout.write(JSON.stringify(payload));
   });
 });

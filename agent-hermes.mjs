@@ -17,6 +17,7 @@ import { spawn } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
+import { agentPayload } from './agent-payload.mjs';
 
 const HOME = process.env.HOME || homedir();
 
@@ -95,6 +96,14 @@ process.stdin.on('end', () => {
       process.stderr.write((err || `hermes exited ${code} with no output`).slice(-500) + '\n');
       process.exit(code || 1);
     }
-    process.stdout.write(JSON.stringify({ reply: clean }));
+    // Same contract as the OpenClaw adapter: the CLI prints the model's answer, and
+    // the answer is the bridge's JSON object. Forward it whole, or the artifact a
+    // person asked for dies here.
+    const payload = agentPayload(clean);
+    if (!payload.reply) {
+      process.stderr.write(`hermes returned an empty reply\n`);
+      process.exit(1);
+    }
+    process.stdout.write(JSON.stringify(payload));
   });
 });
