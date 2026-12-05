@@ -306,7 +306,7 @@ if [ "$PRE_PID" != "0" ]; then
   PROC_START_STR="$(ps -o lstart= -p "$PRE_PID" 2>/dev/null || true)"
   PROC_START_EPOCH="$(date -d "$PROC_START_STR" +%s 2>/dev/null || echo 0)"
   BRIDGE_MTIME="$(stat -c %Y "$DIR/bridge.mjs" 2>/dev/null || echo 0)"
-  if [ "${PROC_START_EPOCH:-0}" -gt 0 ] && [ "${BRIDGE_MTIME:-0}" -gt "$((PROC_START_EPOCH + 1))" ]; then
+  if [ "${PROC_START_EPOCH:-0}" -gt 0 ] && [ "${BRIDGE_MTIME:-0}" -ge "$PROC_START_EPOCH" ]; then
     FILES_NEWER_THAN_PROCESS=1
   fi
 fi
@@ -525,6 +525,11 @@ step "Reinstalling the $MODE unit (credentials and service config untouched)"
 RESTART_EPOCH="$(date +%s)"
 INSTALL_LOG="$(mktemp)"
 export ORBIT_BRIDGE_DIR="$DIR"
+# The installer must operate on the exact unit and config this upgrade inspected.
+# Without these it would fall back to the default names and could touch a different
+# service entirely.
+export ORBIT_BRIDGE_SERVICE="$SERVICE"
+export ORBIT_BRIDGE_ENV="$ENV_FILE"
 if [ "$ROLLBACK" = "1" ]; then
   # The checkout now holds the older release, whose installer may not understand
   # --user/--system. Use the copy of this build's installer saved before the reset.
@@ -543,6 +548,11 @@ step "Verifying the running build"
 POST_PID="$("${SYSTEMCTL[@]}" show -p MainPID --value "$SERVICE" 2>/dev/null || true)"
 POST_ACTIVE="$("${SYSTEMCTL[@]}" is-active "$SERVICE" 2>/dev/null || true)"
 POST_ENABLED="$("${SYSTEMCTL[@]}" is-enabled "$SERVICE" 2>/dev/null || true)"
+POST_UNIT="$("${SYSTEMCTL[@]}" show -p FragmentPath --value "$SERVICE" 2>/dev/null || true)"
+if [ -n "$POST_UNIT" ]; then
+  [ "$(realpath "$POST_UNIT" 2>/dev/null || echo "$POST_UNIT")" = "$(realpath "$UNIT_FILE" 2>/dev/null || echo "$UNIT_FILE")" ] \
+    || die 4 "the installer activated $POST_UNIT, not the inspected unit $UNIT_FILE. Refusing to claim success for a different service."
+fi
 [ "$POST_ACTIVE" = "active" ] || die 4 "the service is ${POST_ACTIVE:-unknown} after restart, not active. Run ./upgrade.sh --rollback to return to $ROLLBACK_SHA."
 [ -n "$POST_PID" ] && [ "$POST_PID" != "0" ] || die 4 "the service has no MainPID after restart. Run ./upgrade.sh --rollback."
 if [ "$PRE_PID" != "0" ] && [ "$POST_PID" = "$PRE_PID" ]; then
