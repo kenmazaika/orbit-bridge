@@ -25,7 +25,15 @@ No dependencies. No global install required.
 The installer resolves node and the agent CLI to absolute paths, writes the real install
 directories into the unit's `PATH`, and refuses to install a service that cannot spawn the
 agent. It is idempotent: re-running rewrites the same unit, enables it (a no-op when
-already enabled) and restarts exactly one instance.
+already enabled) and restarts exactly one instance. It also refuses to add a user unit
+when a system unit (or the reverse) already supervises the same service name, because two
+supervisors would race for the bridge lock; use `--take-over` to replace one deliberately.
+
+After starting the service the installer waits for the bridge's real round trip (Orbit
+API plus one agent prompt) and exits non-zero if it fails. `--no-wait` skips that wait.
+
+To update an existing install, use [`./upgrade.sh`](#upgrading-an-existing-install);
+re-running the installer alone does not pull new code.
 
 A `--user` unit only starts at boot when lingering is enabled. The installer checks
 `loginctl show-user "$USER" -p Linger`; if it is `no`, it prints the exact
@@ -245,20 +253,48 @@ for s in skills/*/; do n=$(basename "$s"); [ -e "$DEST/$n" ] || cp -r "$s" "$DES
 
 ## Upgrading an existing install
 
-**The bridge does not auto-update.** This repository is a git clone; nothing pulls new
-code and Orbit cannot push to your machine. An existing install receives these fixes only
-when you update it:
+**The bridge does not auto-update.** Publishing a release changes GitHub; it does not
+change any machine. An installed bridge receives a fix only when you update the checkout
+and restart the service:
 
 ```bash
 cd ~/orbit-bridge
-git pull --ff-only
-./install-service.sh --user      # or --system, matching how it was installed
-systemctl --user restart orbit-bridge   # or: sudo systemctl restart orbit-bridge
-node bridge.mjs --check          # optional: post one verified round trip now
+./upgrade.sh
 ```
 
-Until that is done, the old process keeps running old code and Orbit keeps showing the
-old readiness state. New pairing instructions only affect new connections.
+`upgrade.sh` reads the installed systemd unit (not a guess), fast-forwards only the
+branch that unit runs, waits for an in-flight agent turn, reinstalls the same mode (user
+or system), and proves the result:
+
+- the new process reports the new commit and version in `~/.cache/orbit-bridge/status.json`;
+- exactly one bridge process is running;
+- the new process completed a **real** round trip (authenticated Orbit call + one agent
+  prompt), not just "the service is active";
+- the environment file, service user, working directory and unit mode are unchanged.
+
+If verification fails it says which step failed and leaves a rollback target instead of
+claiming success. It never starts a second supervisor, never force-updates, and never
+pulls over local changes.
+
+```bash
+./upgrade.sh --check              # what is installed, what is available, is an action running
+./upgrade.sh --rollback           # return to the build the last upgrade came from, and verify it
+./upgrade.sh --ref origin/v0.3.0  # pin a release instead of the branch's upstream
+```
+
+The first hop needs one `git pull` to obtain `upgrade.sh` if your checkout predates it:
+
+```bash
+cd ~/orbit-bridge && git pull --ff-only && ./upgrade.sh
+```
+
+A pull alone does **not** upgrade a running bridge: it changes files on disk, but the
+process keeps the old code in memory until it is restarted. That is exactly the gap
+`upgrade.sh` closes, and why `--check` reports "running an older build than the checkout"
+when it sees it.
+
+See [`docs/upgrading.md`](docs/upgrading.md) for what is preserved, the in-flight action
+rule, exit codes, and rollback limits.
 
 ## Security
 

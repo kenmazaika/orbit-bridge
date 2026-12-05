@@ -7,11 +7,11 @@
  *      ORBIT_BRIDGE_WORKER, ORBIT_BRIDGE_INTERVAL_MS,
  *      ORBIT_PUBLISH_ENABLED (optional, "1" to allow artifact.publish)
  */
-import { spawn } from 'node:child_process';
+import { spawn, execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { mkdirSync, openSync, writeSync, closeSync, readFileSync, writeFileSync, unlinkSync, realpathSync, statSync } from 'node:fs';
+import { mkdirSync, openSync, writeSync, closeSync, readFileSync, writeFileSync, renameSync, unlinkSync, realpathSync, statSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
-import { join, resolve, isAbsolute, sep } from 'node:path';
+import { join, resolve, isAbsolute, sep, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { discoverWorkflows } from './scripts/orbit-workflow-catalog.mjs';
 import { agentPayload, redactSecrets, saveRawOutput } from './agent-payload.mjs';
@@ -32,6 +32,54 @@ const TOKEN = process.env.ORBIT_ARTIFACT_BRIDGE_TOKEN || process.env.ORBIT_TOKEN
 const CMD = process.env.ORBIT_AGENT_CMD || '';
 const WORKER = process.env.ORBIT_BRIDGE_WORKER || 'orbit-bridge';
 const INTERVAL = Number(process.env.ORBIT_BRIDGE_INTERVAL_MS || 4000);
+
+// ---------------------------------------------------------- runtime status ---
+// The upgrade script needs two facts that systemd cannot tell it: which build this
+// process loaded, and whether an agent turn is in flight. `systemctl is-active`
+// answers neither, and restarting mid-turn makes Orbit record the step as "outcome
+// unknown" because the bridge had already marked it working. This file is written
+// at every transition and is the only thing the upgrader trusts for "safe to stop".
+export function bridgeCacheDir() {
+  return join(process.env.XDG_CACHE_HOME || join(homedir(), '.cache'), 'orbit-bridge');
+}
+export function statusPath() {
+  return join(bridgeCacheDir(), 'status.json');
+}
+let runtimeStatus = null;
+export function writeStatus(patch = {}) {
+  const now = new Date().toISOString();
+  runtimeStatus = {
+    ...(runtimeStatus || {
+      pid: process.pid,
+      version: VERSION,
+      commit: COMMIT,
+      started_at: now,
+      state: 'starting',
+      action: null,
+    }),
+    ...patch,
+    pid: process.pid,
+    version: VERSION,
+    commit: COMMIT,
+    updated_at: now,
+  };
+  try {
+    const dir = bridgeCacheDir();
+    mkdirSync(dir, { recursive: true });
+    const tmp = join(dir, `status.json.${process.pid}.tmp`);
+    writeFileSync(tmp, `${JSON.stringify(runtimeStatus, null, 2)}\n`, { mode: 0o600 });
+    renameSync(tmp, statusPath());
+  } catch (e) {
+    // A status write must never take the poller down; the upgrader treats a missing
+    // file as "unknown", not as "idle".
+    console.error(`could not write status file: ${e.message}`);
+  }
+  return runtimeStatus;
+}
+export function readStatus() {
+  try { return JSON.parse(readFileSync(statusPath(), 'utf8')); } catch { return null; }
+}
+
 
 // The agent's Orbit skill talks to Orbit through the `orbit` CLI, which reads
 // ORBIT_URL and ORBIT_TOKEN (then ~/.config/orbit/config.json). The bridge's own
@@ -60,16 +108,58 @@ function isEntryPoint() {
 const RUN_MAIN = isEntryPoint();
 const CHECK_ONLY = RUN_MAIN && process.argv.includes('--check');
 
+// The installed version is a fact about the files on disk, not something a caller
+// supplies: package.json is the release number and the git commit names the exact
+// build. `upgrade.sh` compares both against the process that is actually running, so
+// "the service is active" can never stand in for "the new code is what started".
+const HERE_DIR = dirname(fileURLToPath(import.meta.url));
+export function bridgeVersion(dir = HERE_DIR) {
+  try { return String(JSON.parse(readFileSync(join(dir, 'package.json'), 'utf8')).version || '0.0.0'); }
+  catch { return '0.0.0'; }
+}
+export function bridgeCommit(dir = HERE_DIR) {
+  try {
+    return execFileSync('git', ['-C', dir, 'rev-parse', 'HEAD'], {
+      encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'],
+    }).trim() || null;
+  } catch { return null; }
+}
+export const VERSION = bridgeVersion();
+export const COMMIT = bridgeCommit();
+
+// A diagnostic that must work before configuration exists: someone whose install is
+// broken still needs to ask "which version is this?".
+if (RUN_MAIN && process.argv.includes('--version')) {
+  process.stdout.write(`orbit-bridge ${VERSION}${COMMIT ? ` (${COMMIT.slice(0, 12)})` : ''}\n`);
+  process.exit(0);
+}
+
 if (!BASE || !TOKEN || !CMD) {
   console.error('Missing ORBIT_BASE, ORBIT_ARTIFACT_BRIDGE_TOKEN or ORBIT_AGENT_CMD. See README.');
   process.exit(2);
 }
 
 
+let stopping = false;
+let actionRunning = false;
+
+// A restart is only safe between turns. SIGTERM used to exit immediately, which cut
+// an agent turn in half after the bridge had already marked it `working`; Orbit then
+// records "outcome unknown" and the person must decide by hand. Stop claiming new
+// work, let the running turn report its result, then exit. systemd's TimeoutStopSec
+// remains the hard ceiling, which is why the upgrader waits for idle before signalling.
+function requestStop(signal) {
+  if (stopping) return;
+  stopping = true;
+  writeStatus({ state: 'stopping' });
+  console.log(`orbit-bridge: ${signal} received; ${actionRunning ? 'finishing the current action first' : 'stopping'}`);
+  if (!actionRunning) process.exit(0);
+}
+
 // Exactly one bridge per (base, token). systemd handles restart; this guard makes
 // a second manual start a no-op instead of a duplicate poller.
 function acquireLock() {
-  const dir = join(process.env.XDG_CACHE_HOME || join(homedir(), '.cache'), 'orbit-bridge');
+  const dir = bridgeCacheDir();
   mkdirSync(dir, { recursive: true });
   const id = createHash('sha256').update(`${BASE}|${TOKEN}`).digest('hex').slice(0, 16);
   const file = join(dir, `bridge-${id}.lock`);
@@ -94,9 +184,11 @@ function acquireLock() {
     try { if (readFileSync(file, 'utf8').trim() === String(process.pid)) unlinkSync(file); } catch {}
   };
   process.on('exit', release);
-  for (const sig of ['SIGINT', 'SIGTERM', 'SIGHUP']) process.on(sig, () => { release(); process.exit(0); });
 }
-if (RUN_MAIN && !CHECK_ONLY) acquireLock();
+if (RUN_MAIN && !CHECK_ONLY) {
+  acquireLock();
+  for (const sig of ['SIGINT', 'SIGTERM', 'SIGHUP']) process.on(sig, () => requestStop(sig));
+}
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const enc = encodeURIComponent;
@@ -107,7 +199,7 @@ async function call(path, method = 'GET', body) {
     headers: {
       Authorization: `Bearer ${TOKEN}`,
       'Content-Type': 'application/json',
-      'User-Agent': 'orbit-bridge/0.2',
+      'User-Agent': `orbit-bridge/${VERSION}`,
     },
     body: body === undefined ? undefined : JSON.stringify(body),
     redirect: 'follow',
@@ -292,6 +384,9 @@ async function selfCheck({ timeoutMs = 180000 } = {}) {
   const result = {
     ok: false,
     at: new Date().toISOString(),
+    version: VERSION,
+    commit: COMMIT,
+    pid: process.pid,
     worker: WORKER,
     base: BASE,
     agent_cmd: CMD,
@@ -417,7 +512,6 @@ async function reportReadiness(result) {
 // repeated action failures, and post every outcome.
 const SELFCHECK_INTERVAL_MS = Math.max(60_000, Number(process.env.ORBIT_BRIDGE_SELFCHECK_MS || 10 * 60 * 1000));
 let selfCheckRunning = false;
-let actionRunning = false;
 
 async function refreshReadiness() {
   // Never run the periodic self-check alongside a Work turn: two agent processes can
@@ -979,6 +1073,12 @@ async function processAction(a) {
   const token = claimed.claim_token || claimed.token;
   const handler = handlers[a.action];
   if (!handler) throw new Error(`no handler for ${a.action}`);
+  // From here the action is claimed and will be marked `working` by the handler's
+  // agent run. An upgrade must not signal this process until the turn is reported.
+  writeStatus({
+    state: 'busy',
+    action: { id: a.id, action: a.action, started_at: new Date().toISOString() },
+  });
   await handler(a, token);
   console.log(`[${new Date().toISOString()}] ${a.action} ${a.id} done`);
 }
@@ -986,13 +1086,15 @@ async function processAction(a) {
 // -------------------------------------------------------------------- loop ---
 
 async function main() {
-  console.log(`orbit-bridge ${WORKER} -> ${BASE}`);
+  console.log(`orbit-bridge ${VERSION}${COMMIT ? ` (${COMMIT.slice(0, 12)})` : ''} ${WORKER} -> ${BASE}`);
+  writeStatus({ state: 'starting' });
   // Run in the service's own environment, before any work is claimed, so a
   // broken spawn surfaces at setup instead of mid-conversation.
   const check = await selfCheck().catch((e) => ({ ok: false, checks: { selfcheck: { ok: false, error: e.message } }, at: new Date().toISOString() }));
   lastSelfCheck = check;
   await writeSelfCheck(check);
   reportSelfCheck(check);
+  writeStatus({ state: 'idle' });
   // Before any work can be claimed: a workspace with an empty picker looks broken
   // even when the agent is fine, so publish the catalog in the same startup window.
   await syncWorkflowCatalog();
@@ -1014,9 +1116,11 @@ async function main() {
     }
   };
   for (;;) {
+    if (stopping) break;
     try {
       const { requests = [] } = await call('/agent/actions');
       for (const a of requests) {
+        if (stopping) break;
         actionRunning = true;
         try { await processAction(a); consecutiveFailures = 0; }
         catch (e) {
@@ -1025,6 +1129,7 @@ async function main() {
           try { await call(`/agent/actions/${enc(a.id)}/fail`, 'POST', { error: redactSecrets(e.message), retryable: true }); } catch {}
         } finally {
           actionRunning = false;
+          writeStatus({ state: 'idle', action: null, last_action_at: new Date().toISOString() });
         }
       }
       backoff = INTERVAL;
@@ -1033,8 +1138,12 @@ async function main() {
       noteFailure();
       backoff = Math.min(backoff * 2, 60000);
     }
+    if (stopping) break;
     await sleep(backoff);
   }
+  writeStatus({ state: 'stopped', action: null });
+  console.log('orbit-bridge: stopped');
+  process.exit(0);
 }
 
 export {
