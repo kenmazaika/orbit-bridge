@@ -99,6 +99,20 @@ lands on the right session.
 
 If your runtime has no one-shot prompt command, wrap it in a small script that reads stdin and writes stdout — that is the entire contract.
 
+### Clean-room runs and test isolation
+
+A disposable working directory is **not** isolation. The runtime resolves agent state from `HOME`, `HERMES_HOME`, `OPENCLAW_STATE_DIR`, `XDG_*` and the CLI config path, so a harness that creates a temp `HOME` but inherits `HERMES_HOME` writes into the live session store. The adapters and `bridge.mjs` refuse to start (exit `78`) when a run is clean-room-like but its resolved runtime state points into the operator's live agent state.
+
+For a test or evaluation run, declare a disposable root and run preflight **before** launching anything:
+
+```bash
+node bin/orbit-clean-room.mjs preflight \
+  --root /tmp/orbit-clean-1234 \
+  --identity ken+test-1234@example.invalid
+```
+
+`cleanRoomEnv()` builds the isolated child environment (provider keys are the only thing inherited, through an explicit allowlist). See [`docs/clean-room.md`](docs/clean-room.md) for the full contract and harness checklist.
+
 ## Run
 
 ```bash

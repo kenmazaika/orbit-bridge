@@ -15,6 +15,7 @@ import { join, resolve, isAbsolute, sep, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { discoverWorkflows } from './scripts/orbit-workflow-catalog.mjs';
 import { agentPayload, redactSecrets, saveRawOutput } from './agent-payload.mjs';
+import { CleanRoomRefused, adapterIsolationViolations } from './lib/clean-room.mjs';
 
 /**
  * ORBIT_BASE is the Orbit *origin*: that is what the README and the setup instruction
@@ -132,6 +133,18 @@ export const COMMIT = bridgeCommit();
 if (RUN_MAIN && process.argv.includes('--version')) {
   process.stdout.write(`orbit-bridge ${VERSION}${COMMIT ? ` (${COMMIT.slice(0, 12)})` : ''}\n`);
   process.exit(0);
+}
+
+// A clean-room bridge must prove its runtime state is isolated before it starts
+// polling, acquiring a lock, or running a self-check. `--version` above is a
+// diagnostic and stays available; every path that can launch an agent is guarded.
+if (RUN_MAIN) {
+  const isolationProblems = adapterIsolationViolations(process.env);
+  if (isolationProblems.length) {
+    const error = new CleanRoomRefused(isolationProblems, { root: process.env.ORBIT_CLEAN_ROOM_ROOT || '' });
+    process.stderr.write(error.message + '\n');
+    process.exit(error.exitCode);
+  }
 }
 
 if (!BASE || !TOKEN || !CMD) {

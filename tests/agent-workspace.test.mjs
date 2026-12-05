@@ -13,8 +13,9 @@ import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, chmodSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join, dirname } from 'node:path';
+import { join, dirname, basename } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { cleanRoomEnv } from '../lib/clean-room.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const ROOT = join(HERE, '..');
@@ -39,13 +40,19 @@ function runAdapter(adapter, { env, stdin }) {
 }
 
 function baseEnv(dir, extra = {}) {
-  const env = { ...process.env };
-  for (const k of ['ORBIT_OPENCLAW_WORKSPACE', 'ORBIT_OPENCLAW_CONFIG', 'ORBIT_OPENCLAW_AGENT',
-    'ORBIT_OPENCLAW_STATE_DIR', 'ORBIT_OPENCLAW_MODEL', 'ORBIT_OPENCLAW_BIN', 'OPENCLAW_STATE_DIR',
-    'ORBIT_HERMES_WORKSPACE', 'ORBIT_HERMES_BIN', 'ORBIT_HERMES_MODEL']) delete env[k];
-  Object.assign(env, { HOME: join(dir, 'home'), SHIM_LOG: join(dir, 'argv.txt') }, extra);
-  mkdirSync(env.HOME, { recursive: true });
-  return env;
+  // A disposable HOME/workspace is not isolation by itself: build the whole
+  // runtime tree under the clean-room root and let the adapter preflight prove
+  // it. Nothing runtime-related is copied from this process's environment.
+  const home = join(dir, 'home');
+  mkdirSync(home, { recursive: true });
+  mkdirSync(join(dir, 'tmp'), { recursive: true });
+  return cleanRoomEnv({
+    root: dir,
+    home,
+    identity: `agent-workspace-${basename(dir)}@cleanroom.invalid`,
+    env: process.env,
+    overrides: { SHIM_LOG: join(dir, 'argv.txt'), ...extra },
+  });
 }
 
 test('openclaw: runs in the workspace named by ORBIT_OPENCLAW_WORKSPACE', async () => {

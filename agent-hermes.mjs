@@ -18,6 +18,18 @@ import { existsSync, readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { agentPayload, saveRawOutput } from './agent-payload.mjs';
+import { CleanRoomRefused, adapterIsolationViolations } from './lib/clean-room.mjs';
+
+// Refuse BEFORE the agent binary is spawned when this is a clean-room-like run
+// whose runtime state resolves into the operator's live agent state. A replaced
+// HOME is the signature of an isolation harness; if the run does not declare a
+// clean-room root, its state cannot be proven isolated, so it does not run.
+const isolationProblems = adapterIsolationViolations(process.env);
+if (isolationProblems.length) {
+  const error = new CleanRoomRefused(isolationProblems, { root: process.env.ORBIT_CLEAN_ROOM_ROOT || '' });
+  process.stderr.write(error.message + '\n');
+  process.exit(error.exitCode);
+}
 
 const HOME = process.env.HOME || homedir();
 

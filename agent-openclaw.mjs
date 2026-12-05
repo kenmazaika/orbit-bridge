@@ -9,8 +9,7 @@ import { existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir, homedir } from 'node:os';
 import { join } from 'node:path';
 import { agentPayload, saveRawOutput } from './agent-payload.mjs';
-
-const HOME = process.env.HOME || homedir();
+import { CleanRoomRefused, adapterIsolationViolations } from './lib/clean-room.mjs';
 
 // OpenClaw's own exec tool exports OPENCLAW_STATE_DIR pointing at a throwaway per-call
 // directory (/tmp/openclaw-agent-exec-*). When the bridge is started from such a shell —
@@ -19,11 +18,26 @@ const HOME = process.env.HOME || homedir();
 // configured" and loses the user's real agent. Only an explicitly configured state dir
 // should survive; a per-call temp dir must not. The bridge's own ORBIT_OPENCLAW_STATE_DIR
 // is passed as `--state-dir` below and is unaffected.
+// This runs BEFORE the isolation guard so the guard sees the state the child will
+// actually use, not a throwaway directory that is about to be discarded.
 const inheritedStateDir = process.env.OPENCLAW_STATE_DIR || '';
 if (inheritedStateDir && inheritedStateDir !== process.env.ORBIT_OPENCLAW_STATE_DIR
     && /(^|[/\\])openclaw-agent-exec-/.test(inheritedStateDir)) {
   delete process.env.OPENCLAW_STATE_DIR;
 }
+
+// Refuse BEFORE the agent binary is spawned when this is a clean-room-like run
+// whose runtime state resolves into the operator's live agent state. A replaced
+// HOME is the signature of an isolation harness; if the run does not declare a
+// clean-room root, its state cannot be proven isolated, so it does not run.
+const isolationProblems = adapterIsolationViolations(process.env);
+if (isolationProblems.length) {
+  const error = new CleanRoomRefused(isolationProblems, { root: process.env.ORBIT_CLEAN_ROOM_ROOT || '' });
+  process.stderr.write(error.message + '\n');
+  process.exit(error.exitCode);
+}
+
+const HOME = process.env.HOME || homedir();
 
 // systemd starts the bridge without the user's shell profile, so a bare
 // `openclaw` can be ENOENT while working fine in a terminal. Resolve an absolute

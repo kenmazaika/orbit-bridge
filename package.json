@@ -6,7 +6,8 @@
   "description": "Reference runner for Orbit \u2014 polls actions, hands them to your agent, returns results.",
   "license": "Apache-2.0",
   "bin": {
-    "orbit-bridge": "./bridge.mjs"
+    "orbit-bridge": "./bridge.mjs",
+    "orbit-clean-room": "./bin/orbit-clean-room.mjs"
   },
   "engines": {
     "node": ">=20"
