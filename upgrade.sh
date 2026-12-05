@@ -179,17 +179,28 @@ unit_get() {
     "${SYSTEMCTL[@]}" cat "$SERVICE" 2>/dev/null | sed -n "s/^${key}=//p" | head -1
   fi
 }
+# systemd expands %h/%u in WorkingDirectory and EnvironmentFile. Read the property
+# systemd actually uses, not the raw unit text, or a perfectly valid existing unit
+# (the hosted one uses %h) looks like it points somewhere else.
+show_prop() { "${SYSTEMCTL[@]}" show -p "$1" --value "$SERVICE" 2>/dev/null || true; }
 
-WORKDIR="$(unit_get WorkingDirectory)"
-ENV_FROM_UNIT="$(unit_get EnvironmentFile | sed 's/^-//')"
-UNIT_USER="$(unit_get User)"
+WORKDIR="$(show_prop WorkingDirectory)"
+[ -n "$WORKDIR" ] || WORKDIR="$(unit_get WorkingDirectory)"
+ENV_FROM_UNIT="$(show_prop EnvironmentFiles | head -1 | sed 's/ (.*$//' | sed 's/^-//')"
+[ -n "$ENV_FROM_UNIT" ] || ENV_FROM_UNIT="$(unit_get EnvironmentFile | sed 's/^-//')"
+UNIT_USER="$(show_prop User)"
 WANTED_BY="$(unit_get WantedBy)"
 EXEC_START="$(unit_get ExecStart)"
+EXEC_START_EXPANDED="${EXEC_START//%h/$HOME}"
 
 [ -n "$WORKDIR" ] || WORKDIR="$DIR"
 if [ "$(realpath "$WORKDIR" 2>/dev/null || echo "$WORKDIR")" != "$(realpath "$DIR")" ]; then
   die 1 "the installed service runs $WORKDIR, not this checkout ($DIR). Upgrade the checkout the service actually runs, or reinstall from here with ./install-service.sh --$MODE --take-over."
 fi
+case "$EXEC_START_EXPANDED" in
+  *"$DIR/bridge.mjs"*) ;;
+  *) die 1 "the unit's ExecStart is '${EXEC_START:-<empty>}', which does not run $DIR/bridge.mjs. This upgrader only updates a public bridge checkout; the service is a different build (for example the hosted fork), and upgrading this directory would not update it." ;;
+esac
 
 if [ -n "$ENV_FILE" ]; then
   if [ -n "$ENV_FROM_UNIT" ] && [ "$(realpath "$ENV_FILE" 2>/dev/null || echo "$ENV_FILE")" != "$(realpath "$ENV_FROM_UNIT" 2>/dev/null || echo "$ENV_FROM_UNIT")" ]; then
@@ -651,10 +662,14 @@ fi
 
 UNIT_TEXT_AFTER="$(cat "$UNIT_FILE" 2>/dev/null || "${SYSTEMCTL[@]}" cat "$SERVICE" 2>/dev/null)"
 unit_get_after() { printf '%s\n' "$UNIT_TEXT_AFTER" | sed -n "s/^$1=//p" | head -1; }
-[ "$(unit_get_after WorkingDirectory)" = "$UNIT_WORKDIR_BEFORE" ] || die 4 "the reinstall changed WorkingDirectory; service configuration was not preserved. Run ./upgrade.sh --rollback."
-[ "$(unit_get_after EnvironmentFile | sed 's/^-//')" = "$UNIT_ENV_BEFORE" ] || die 4 "the reinstall changed EnvironmentFile; service configuration was not preserved. Run ./upgrade.sh --rollback."
-[ "$(unit_get_after User)" = "$UNIT_USER_BEFORE" ] || die 4 "the reinstall changed the unit's User; service configuration was not preserved. Run ./upgrade.sh --rollback."
-[ "$(unit_get_after WantedBy)" = "$UNIT_WANTED_BEFORE" ] || die 4 "the reinstall changed WantedBy; service configuration was not preserved. Run ./upgrade.sh --rollback."
+WORKDIR_AFTER="$(show_prop WorkingDirectory)"
+ENV_AFTER="$(show_prop EnvironmentFiles | head -1 | sed 's/ (.*$//' | sed 's/^-//')"
+USER_AFTER="$(show_prop User)"
+WANTED_AFTER="$(unit_get_after WantedBy)"
+[ "$WORKDIR_AFTER" = "$UNIT_WORKDIR_BEFORE" ] || die 4 "the reinstall changed WorkingDirectory; service configuration was not preserved. Run ./upgrade.sh --rollback."
+[ "$ENV_AFTER" = "$UNIT_ENV_BEFORE" ] || die 4 "the reinstall changed EnvironmentFile; service configuration was not preserved. Run ./upgrade.sh --rollback."
+[ "$USER_AFTER" = "$UNIT_USER_BEFORE" ] || die 4 "the reinstall changed the unit's User; service configuration was not preserved. Run ./upgrade.sh --rollback."
+[ "$WANTED_AFTER" = "$UNIT_WANTED_BEFORE" ] || die 4 "the reinstall changed WantedBy; service configuration was not preserved. Run ./upgrade.sh --rollback."
 say "  unit        WorkingDirectory, EnvironmentFile, User and WantedBy unchanged"
 
 CHANGED=""
