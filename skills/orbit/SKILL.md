@@ -46,6 +46,29 @@ Add `--json` to any command for machine-readable output.
 - Never paste a runner key into chat, an artifact, or a dispatch.
 - If a command fails, read the error text and retry only when it is transient (network, 5xx). Do not loop on 4xx.
 
+## Starter Inbox item (onboarding only)
+
+When the pairing instruction asks for a starter Inbox item, leave one only when this setup
+produced a real observation. Three outcomes:
+
+- **A — actionable finding.** Send one decision item with `--id setup-starter-observation`
+  stating what you observed, why it matters, the evidence, the proposed action, and the
+  decision you need.
+- **B — needs investigation.** Send one item the same way, but say the problem is **not
+  established** and propose the investigation instead of a fix.
+- **C — nothing meaningful.** Create nothing. An empty Inbox is the correct result; never write
+  filler, a blank exercise, or an invented finding to have something to show.
+
+Rules for that check:
+
+- Inspect only your own bounded, read-only setup evidence: `~/.cache/orbit-bridge/selfcheck.json`,
+  `~/.cache/orbit-bridge/setup-report.md` if it exists, the last 40 lines of the bridge log, and
+  your own step output. No home-directory scan, no environment dump, no credential files.
+- Always pass `--id setup-starter-observation`. That stable id is what makes a retry return the
+  existing item instead of creating a duplicate.
+- The connection is proven before this step. If the check would take more than two minutes,
+  stop and leave the Inbox empty; never hold the connection confirmation for it.
+
 ## Typical requests
 
 - "Send me an Orbit message saying hello" → `orbit inbox send --text "Hello."`
