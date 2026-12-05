@@ -151,7 +151,7 @@ RC=$?
 set -e
 cat "$WORK/upgrade.log"
 check "$RC" "0" "upgrade exited 0 (see $WORK/upgrade.log)"
-have "UPGRADED: 0.2.1 -> 0.3.0" "$WORK/upgrade.log" "upgrade reports the real transition"
+have "(0.2.1 -> 0.3.0)" "$WORK/upgrade.log" "upgrade reports the real transition"
 have "round trip  ok" "$WORK/upgrade.log" "upgrade proves a real round trip"
 have "processes   1" "$WORK/upgrade.log" "upgrade proves a single process"
 

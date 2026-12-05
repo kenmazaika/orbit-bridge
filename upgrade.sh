@@ -453,7 +453,7 @@ else
     die 1 "the checkout has diverged: $TARGET_SHA is not a descendant of $HEAD_BEFORE. Nothing was changed. (git log --oneline --graph $HEAD_BEFORE..$TARGET_LABEL)"
   fi
   if [ "$TARGET_SHA" = "$HEAD_BEFORE" ]; then
-    step "Already at $TARGET_LABEL ($(printf '%.12s' "$TARGET_SHA"))"
+    step "Checkout is at $TARGET_LABEL ($(printf '%.12s' "$TARGET_SHA"))"
   else
     step "Fast-forwarding $(printf '%.12s' "$HEAD_BEFORE") -> $(printf '%.12s' "$TARGET_SHA")"
     git log --oneline --no-decorate "$HEAD_BEFORE..$TARGET_SHA" | sed 's/^/  /'
