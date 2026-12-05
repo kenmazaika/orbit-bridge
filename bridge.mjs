@@ -9,9 +9,9 @@
  */
 import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { mkdirSync, openSync, writeSync, closeSync, readFileSync, writeFileSync, unlinkSync, realpathSync } from 'node:fs';
-import { homedir } from 'node:os';
-import { join } from 'node:path';
+import { mkdirSync, openSync, writeSync, closeSync, readFileSync, writeFileSync, unlinkSync, realpathSync, statSync } from 'node:fs';
+import { homedir, tmpdir } from 'node:os';
+import { join, resolve, isAbsolute, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { discoverWorkflows } from './scripts/orbit-workflow-catalog.mjs';
 import { agentPayload, redactSecrets, saveRawOutput } from './agent-payload.mjs';
@@ -124,7 +124,14 @@ async function call(path, method = 'GET', body) {
   }
   let data = {};
   try { data = JSON.parse(text || '{}'); } catch { data = { raw: text.slice(0, 300) }; }
-  if (!res.ok) throw new Error(`${method} ${path} -> ${res.status} ${data.error || data.raw || ''}`);
+  if (!res.ok) {
+    const error = new Error(`${method} ${path} -> ${res.status} ${data.error || data.raw || ''}`);
+    // Callers need the status, not a printed sentence: a 409 is a *refused* write
+    // that must preserve the current revision, not a generic transport failure.
+    error.status = res.status;
+    error.data = data;
+    throw error;
+  }
   return data;
 }
 
@@ -578,6 +585,9 @@ To hand over a document, add an "artifact" field alongside "reply":
 - Use it whenever the person asked for the deliverable itself — "put it in an artifact", "draft it", "write it up". Do that in this turn. Do not ask permission for the thing you were just asked to do, and never say you will put it in Orbit later: if it is not in this object, it does not exist.
 - Write the document the person will read and mark up. If a fact is missing, use a visibly marked placeholder such as <next minor version> rather than inventing a plausible value.
 - Each artifact turn adds a version to the same document in this session, so "tighten the note" later is another "artifact" field holding the revised full text.
+- Give the document ONE way per turn: either the whole text in "markdown", or "file" naming a file you already wrote ({\"artifact\":{\"title\":\"...\",\"file\":\"/path/to/draft.md\"}}). Never both, and never put a pointer like "see the file" in "markdown" — that pointer would become the document.
+- If you publish the revision yourself with \`orbit artifact revise\`, that revision is authoritative: do not also send the same document in this object. Orbit will not overwrite what you published with a second copy.
+- If a named file cannot be read, the turn fails clearly and the previous version stays current. Say so; do not invent a replacement body.
 
 State rules:
 - plan: return a plan and state "awaiting_direction".
@@ -661,19 +671,136 @@ function workArtifactId(a) {
   return key ? `work-${key}` : '';
 }
 
-export async function saveWorkArtifact(a, spec) {
+// Where an agent may name a file for `artifact.file`: its own workspace first, then
+// the home it works in and the scratch dir agents commonly draft into. A relative
+// path is tried inside each root; an absolute path must resolve inside one of them.
+export function artifactRoots(env = process.env) {
+  const hermes = /hermes/i.test(String(env.ORBIT_AGENT_CMD || ''));
+  const roots = [];
+  const add = (p) => { const v = String(p || '').trim(); if (v && !roots.includes(v)) roots.push(v); };
+  add(env.ORBIT_ARTIFACT_ROOT);
+  if (hermes) {
+    add(env.ORBIT_HERMES_WORKSPACE);
+  } else {
+    add(env.ORBIT_OPENCLAW_WORKSPACE);
+    if (env.HOME) add(join(env.HOME, '.openclaw', 'workspace'));
+  }
+  add(env.HOME || homedir());
+  add(tmpdir());
+  add('/tmp');
+  return roots;
+}
+
+function pathInside(root, target) {
+  const r = resolve(root);
+  const t = resolve(target);
+  if (t === r) return true;
+  return t.startsWith(r.endsWith(sep) ? r : r + sep);
+}
+
+/**
+ * Resolve `artifact.file` to a real, existing regular file inside an allowed root.
+ * Throws a named error instead of reading neither the file nor something unrelated;
+ * the caller must not publish when this fails.
+ */
+export function resolveArtifactFile(file, env = process.env) {
+  if (typeof file !== 'string' || !file.trim()) {
+    throw new Error('artifact_file_unresolved: artifact.file must be a file path');
+  }
+  const raw = file.trim();
+  const home = env.HOME || homedir();
+  const named = raw === '~' ? home : (raw.startsWith('~/') ? join(home, raw.slice(2)) : raw);
+  const roots = artifactRoots(env);
+  const candidates = isAbsolute(named) ? [named] : roots.map((root) => resolve(root, named));
+  for (const candidate of candidates) {
+    let real;
+    try { real = realpathSync(candidate); } catch { continue; }
+    if (!roots.some((root) => pathInside(root, real))) continue;
+    let stat;
+    try { stat = statSync(real); } catch { continue; }
+    if (!stat.isFile()) continue;
+    return real;
+  }
+  throw new Error(`artifact_file_unresolved: ${named}`);
+}
+
+/**
+ * The document body for one artifact field, from exactly one source.
+ *
+ * `artifact.markdown` is the document itself; `artifact.file` names a file the agent
+ * already wrote. Both at once is ambiguous (which is the document?), so it is refused
+ * rather than resolved by precedence. An unreadable or empty file is a named failure,
+ * never a silent `''` that would become the current revision.
+ */
+export function readArtifactSource(spec, env = process.env) {
+  const hasFile = spec?.file !== undefined && spec?.file !== null && spec?.file !== '';
+  const hasMarkdown = spec?.markdown !== undefined && spec?.markdown !== null && String(spec.markdown).trim() !== '';
+  const hasContent = spec?.content !== undefined && spec?.content !== null && String(spec.content).trim() !== '';
+  if (hasFile && (hasMarkdown || hasContent)) {
+    throw new Error('artifact_source_ambiguous: send artifact.markdown or artifact.file, not both');
+  }
+  if (hasFile) {
+    const path = resolveArtifactFile(spec.file, env);
+    let text;
+    try { text = readFileSync(path, 'utf8'); }
+    catch (e) { throw new Error(`artifact_file_unresolved: ${spec.file} (${e.code || e.message})`); }
+    if (!text.trim()) throw new Error(`artifact_file_empty: ${spec.file}`);
+    return { content: text, file: path };
+  }
+  const content = String(spec?.markdown ?? spec?.content ?? '');
+  if (!content.trim()) throw new Error('the artifact has no text');
+  return { content, file: null };
+}
+
+// One publication path per turn. The automatic Work-result publish is authoritative
+// only when the turn did not publish explicitly itself. It captures the artifact's
+// base revision *before* the agent runs and sends it as `expectedRevisionId`, so a
+// revision the agent published during the turn makes this write a 409 instead of a
+// stale overwrite. The deterministic id makes a duplicate completion idempotent.
+export async function saveWorkArtifact(a, spec, opts = {}) {
   const title = String(spec?.title || '').trim().slice(0, 200);
-  const markdown = String(spec?.markdown ?? spec?.content ?? '').trim();
   if (!title) throw new Error('the artifact has no title');
-  if (!markdown) throw new Error('the artifact has no text');
+  const { content, file } = readArtifactSource(spec, opts.env || process.env);
   const externalId = workArtifactId(a);
   if (!externalId) throw new Error('this turn has no work session to attach an artifact to');
   const created = await call('/objects', 'POST', {
     kind: 'orbit.artifact', title, externalId, data: {}, work_session_id: a.work_id,
   });
   const id = created?.object?.externalId || created?.object?.id || externalId;
-  await call(`/objects/${enc(id)}/revisions`, 'POST', { content: markdown, source: 'agent' });
-  return { id, title, chars: markdown.length };
+  // Send the base explicitly, including `null` ("there was no current revision").
+  // Omitting it means "whatever is current at request time", which is how a stale
+  // second writer replaced a good revision 13 seconds after it landed.
+  const revision = await call(`/objects/${enc(id)}/revisions`, 'POST', {
+    ...(opts.revisionId ? { id: opts.revisionId } : {}),
+    content,
+    source: 'agent',
+    expectedRevisionId: opts.baseRevisionId ?? null,
+  });
+  return {
+    id, title, chars: content.length, file,
+    revisionId: revision?.revision?.id || null,
+    number: revision?.revision?.number ?? null,
+    duplicate: revision?.duplicate === true,
+  };
+}
+
+// What revision the session's artifact was on before the agent ran. An unknown base
+// is treated as "no current revision": publishing then can only succeed when there is
+// genuinely nothing to overwrite, so a failed read can never cause a lost update.
+async function artifactBase(a) {
+  const externalId = workArtifactId(a);
+  if (!externalId) return { externalId: '', exists: false, revisionId: null, verified: true, title: '' };
+  try {
+    const res = await call(`/objects/${enc(externalId)}`);
+    const object = res?.object;
+    return {
+      externalId, exists: Boolean(object), revisionId: object?.currentRevisionId || null,
+      verified: true, title: String(object?.title || ''),
+    };
+  } catch (e) {
+    if (e.status === 404) return { externalId, exists: false, revisionId: null, verified: true, title: '' };
+    return { externalId, exists: false, revisionId: null, verified: false, title: '', error: e.message };
+  }
 }
 
 // The origin the human opens, so a result link is clickable from the chat pane.
@@ -696,6 +823,12 @@ const handlers = {
 
 async function workAction(a, token) {
   const ctx = await workState(a);
+  // Capture the base BEFORE the agent runs. A revision the agent publishes during the
+  // turn then differs from this base, and the automatic publish below receives 409
+  // instead of overwriting it. This is the guard the incident needed: the explicit
+  // 19,158-byte revision was V2, and 13 seconds later an automatic write that had
+  // read V1 replaced it with a 20-byte transport value.
+  const base = await artifactBase(a);
   const out = await runActionAgent(a, token, workPrompt(a, ctx));
   const plan = out.plan && typeof out.plan === 'object' ? out.plan : null;
   // Deliverable first, action second: the artifact is created before the turn is
@@ -703,8 +836,29 @@ async function workAction(a, token) {
   // after they were told the document exists.
   let artifact = null;
   if (out.artifact && typeof out.artifact === 'object') {
-    try { artifact = await saveWorkArtifact(a, out.artifact); }
-    catch (e) { artifact = { error: e.message }; }
+    try {
+      artifact = await saveWorkArtifact(a, out.artifact, {
+        baseRevisionId: base.revisionId,
+        revisionId: a.id ? `revision_work_${a.id}` : undefined,
+      });
+    } catch (e) {
+      if (e.status === 409) {
+        // The agent (or another writer) published a newer revision during this turn.
+        // That revision is authoritative; this automatic write must yield, not retry.
+        artifact = {
+          id: base.externalId || workArtifactId(a),
+          title: String(out.artifact.title || '').trim() || base.title,
+          skipped: 'newer_revision',
+          currentRevisionId: e.data?.currentRevisionId || null,
+        };
+      } else {
+        artifact = {
+          error: e.message,
+          existing: base.exists,
+          ...(base.exists ? { id: base.externalId, title: base.title } : {}),
+        };
+      }
+    }
   }
   let reply = String(out.reply || '');
   // A recovered reply means the object around it was malformed. Say so when the fields
@@ -713,8 +867,14 @@ async function workAction(a, token) {
   if (out.recovered && !plan && !out.result && !out.artifact) {
     reply = `${reply}${reply ? '\n\n' : ''}_[Part of the agent's structured response could not be read, so its plan/result fields were not applied.]_`;
   }
+  if (artifact?.skipped === 'newer_revision') {
+    reply = `${reply}${reply ? '\n\n' : ''}A newer revision was published during this turn, so I kept it current instead of overwriting it.`;
+  }
   if (artifact?.error) {
-    reply = `${reply}${reply ? '\n\n' : ''}The artifact could not be created (${artifact.error}), so nothing was saved to Artifacts — the text above is the only copy.`;
+    const notice = artifact.existing
+      ? `The artifact could not be updated (${artifact.error}); the previous version is still current.`
+      : `The artifact could not be created (${artifact.error}), so nothing was saved to Artifacts — the text above is the only copy.`;
+    reply = `${reply}${reply ? '\n\n' : ''}${notice}`;
   }
   let result = out.result && typeof out.result === 'object' ? { ...out.result } : out.result;
   if (artifact?.id) {
