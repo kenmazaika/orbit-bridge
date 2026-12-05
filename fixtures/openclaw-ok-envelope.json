@@ -1,0 +1,10 @@
+{
+  "ok": true,
+  "status": "ok",
+  "final": "{\"reply\":\"Drafted it in the artifact.\",\"plan\":null,\"interaction\":null,\"result\":{\"summary\":\"Draft saved\",\"verified\":[],\"remaining\":null},\"artifact\":{\"title\":\"Supported versions\",\"markdown\":\"# Drop 3.9\\n\\nReason.\"},\"continue\":false,\"state\":\"awaiting_feedback\"}",
+  "payloads": [{ "text": "Drafted it in the artifact." }],
+  "usage": { "input": 120, "output": 8, "total": 128 },
+  "model": "gpt-6-astra",
+  "provider": "openai",
+  "sessionId": "019-example"
+}

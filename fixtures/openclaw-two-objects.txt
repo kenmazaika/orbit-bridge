@@ -1,0 +1,2 @@
+{"type":"progress","stage":"model","text":"thinking"}
+{"ok":true,"status":"ok","final":"{\"reply\":\"Drafted it in the artifact.\",\"state\":\"awaiting_feedback\"}","payloads":[{"text":"Drafted it in the artifact."}],"sessionId":"019-example"}

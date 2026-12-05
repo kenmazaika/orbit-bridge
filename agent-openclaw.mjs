@@ -8,7 +8,7 @@ import { spawn } from 'node:child_process';
 import { existsSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir, homedir } from 'node:os';
 import { join } from 'node:path';
-import { agentPayload } from './agent-payload.mjs';
+import { agentPayload, saveRawOutput } from './agent-payload.mjs';
 
 const HOME = process.env.HOME || homedir();
 
@@ -37,6 +37,12 @@ process.stdin.on('end', () => {
   const bin = resolveBin();
   const args = ['agent', 'exec', '--json', '--message-file', file];
   if (process.env.ORBIT_OPENCLAW_MODEL) args.push('--model', process.env.ORBIT_OPENCLAW_MODEL);
+  // A clean-room or test run can isolate OpenClaw's own SQLite state from the live agent
+  // database. Without this, two bridge runs (or a bridge plus the user's gateway) contend
+  // on the same agent DB and OpenClaw's slow-transaction guard fails the turn.
+  if (process.env.ORBIT_OPENCLAW_STATE_DIR) args.push('--state-dir', process.env.ORBIT_OPENCLAW_STATE_DIR);
+  if (process.env.ORBIT_OPENCLAW_CONFIG) args.push('--config', process.env.ORBIT_OPENCLAW_CONFIG);
+  if (process.env.ORBIT_OPENCLAW_ISOLATED === '1') args.push('--isolated');
 
   const child = spawn(bin, args, { stdio: ['ignore', 'pipe', 'pipe'] });
   let out = '';
@@ -52,22 +58,23 @@ process.stdin.on('end', () => {
       process.stderr.write((err || `openclaw exited ${code}`).slice(-500) + '\n');
       process.exit(code || 1);
     }
-    let envelope;
-    try {
-      const m = out.match(/\{[\s\S]*\}/);
-      if (!m) throw new Error('no json object');
-      envelope = JSON.parse(m[0]);
-    } catch {
-      process.stderr.write(`openclaw produced non-JSON: ${out.slice(0, 300)}\n`);
+    // `openclaw agent exec --json` prints one envelope whose `final` carries the model's
+    // own text. `agentPayload` unwraps `final`/`payloads`/gateway envelopes, tolerates a
+    // diagnostic prefix or several objects, and never returns transport outside the
+    // contract. A hard failure is typed: the raw stdout goes to the local cache, not into
+    // the console line, the action error or the chat pane.
+    const payload = agentPayload(out);
+    if (!payload.reply) {
+      const saved = saveRawOutput(out);
+      process.stderr.write(
+        `openclaw returned no readable answer (${payload.reason || 'unparsed'})` +
+        `${saved ? `; raw output saved to ${saved}` : ''}\n`,
+      );
       process.exit(1);
     }
-    // `final` is the model's own text, not this adapter's contract: it still has to be
-    // parsed into the object the bridge prompt asked for, or every field but `reply`
-    // (plan, result, artifact) is lost between the model and Orbit.
-    const payload = agentPayload(envelope.final ?? envelope.reply ?? envelope.text ?? '');
-    if (!payload.reply) {
-      process.stderr.write(`openclaw returned an empty reply (status ${envelope.status || 'unknown'})\n`);
-      process.exit(1);
+    if (payload.truncated) {
+      const saved = saveRawOutput(out);
+      process.stderr.write(`openclaw reply truncated${saved ? `; raw output saved to ${saved}` : ''}\n`);
     }
     process.stdout.write(JSON.stringify(payload));
   });

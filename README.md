@@ -14,6 +14,29 @@ node --version   # 20 or newer
 
 No dependencies. No global install required.
 
+## Install as a service
+
+```bash
+./install-service.sh --user     # no root: ~/.config/systemd/user/orbit-bridge.service
+# or, if you have sudo:
+./install-service.sh --system   # /etc/systemd/system/orbit-bridge.service
+```
+
+The installer resolves node and the agent CLI to absolute paths, writes the real install
+directories into the unit's `PATH`, and refuses to install a service that cannot spawn the
+agent. It is idempotent: re-running rewrites the same unit, enables it (a no-op when
+already enabled) and restarts exactly one instance.
+
+A `--user` unit only starts at boot when lingering is enabled. The installer checks
+`loginctl show-user "$USER" -p Linger`; if it is `no`, it prints the exact
+`loginctl enable-linger "$USER"` step and reports the install as **not durable across
+logout/reboot** until that is done. It never claims reboot persistence it has not
+observed.
+
+If systemd is unavailable, running the bridge in the foreground is the only option. A
+`nohup`/`setsid` process is **not** a durable install: it has no restart, no boot start,
+and no logout survival. Say so rather than calling it installed.
+
 ## Configure
 
 ```bash
@@ -28,16 +51,23 @@ export ORBIT_BRIDGE_WORKER="my-agent"                # name shown in Orbit
 ### OpenClaw
 
 ```bash
-export ORBIT_AGENT_CMD='openclaw run --print'
+export ORBIT_AGENT_CMD='node agent-openclaw.mjs'
+# optional: pin the model / isolate OpenClaw's own state
+export ORBIT_OPENCLAW_MODEL='deepseek/deepseek-v4-flash'
 ```
+
+`agent-openclaw.mjs` invokes `openclaw agent exec --json` and unwraps its `final` field.
 
 ### Hermes
 
-Hermes profiles differ by install. Point the variable at whatever your profile exposes for a one-shot prompt, for example:
-
 ```bash
-export ORBIT_AGENT_CMD='hermes prompt --profile work --print'
+export ORBIT_AGENT_CMD='node agent-hermes.mjs'
+# optional: run as a non-default Hermes profile
+export ORBIT_HERMES_PROFILE='work'
 ```
+
+`agent-hermes.mjs` invokes `hermes -z "<prompt>" --cli` and reuses the provider config
+already on the machine.
 
 If your runtime has no one-shot prompt command, wrap it in a small script that reads stdin and writes stdout — that is the entire contract.
 
@@ -54,7 +84,67 @@ curl -s -H "Authorization: Bearer $ORBIT_ARTIFACT_BRIDGE_TOKEN" \
   "$ORBIT_BASE/api/v1/agent/actions"
 ```
 
-A `200` with a `requests` array means the credential is live.
+A `200` with a `requests` array proves the credential works and the bridge can reach the
+queue. It does **not** prove your agent answers. That is what the readiness report below is
+for.
+
+## Readiness: what Orbit is allowed to claim
+
+At start, after every workflow-catalog sync, every ten minutes, and after three
+consecutive action failures, the bridge runs a real one-prompt round trip through your
+agent and posts the result to `POST /api/v1/connections/readiness`:
+
+```json
+{
+  "at": "2026-12-05T07:10:17.444Z",
+  "checks": { "orbit_api": { "ok": true }, "agent_reply": { "ok": true } },
+  "install": "service",
+  "install_detail": {
+    "supervisor": "systemd-user",
+    "linger": true,
+    "reboot_verified": false
+  },
+  "workflows": 6
+}
+```
+
+Orbit derives four separate claims from it, and never shows a green state from a process
+being alive or an HTTP 200:
+
+| Claim | Evidence |
+|---|---|
+| Bridge connected | the runner key authenticated within the last five minutes |
+| Two-way communication | the agent answered the round-trip prompt |
+| Orbit tools | a workflow count came from a successful catalog scan (`null` is unknown, never zero) |
+| Durable install | `install: "service"` **and** the installer's verified detail: lingering for a user unit, and a real boot start for `reboot_verified` |
+
+`reboot_verified` is `false` until a boot start has actually been observed. A managed
+service whose reboot survival has not been tested is described as *installed; reboot not
+verified*, not as durable. A `nohup` process reports `install: "manual"` and is never
+called durable.
+
+Run the same round trip without starting the poller:
+
+```bash
+node bridge.mjs --check
+```
+
+It writes `~/.cache/orbit-bridge/selfcheck.json`, prints the result, and posts it to Orbit.
+
+## Response parsing
+
+The adapters unwrap the runtime's transport before anything reaches Orbit. Supported
+inputs include the OpenClaw exec envelope (`final`), the OpenClaw Gateway envelope
+(`result.payloads[].text`), fenced or prefaced contracts, several JSON objects on one
+stream, a diagnostic line before the answer, and plain prose from Hermes.
+
+If the model's object is malformed but its `reply` string is complete, the reply is
+recovered and the unreadable machine fields are **not** half-applied; a Work turn says so
+when a plan was lost. If nothing readable can be recovered, the turn fails with a neutral
+message. The raw output is kept on the user's machine at
+`~/.cache/orbit-bridge/last-agent-output.txt` (mode 0600) for diagnosis — never in the
+chat pane, and never in Orbit. Credential-shaped strings are redacted before a reply is
+posted.
 
 ## What it does
 
@@ -64,7 +154,9 @@ A `200` with a `requests` array means the credential is live.
    conversation so far. The queue item says *what* to do; the session says *what has been
    said*, so a follow-up question is answered as a continuation instead of a fresh start.
    If this read fails, the prompt says so and the agent is told to ask rather than guess.
-4. Run `ORBIT_AGENT_CMD` with the task; expect JSON.
+4. Run `ORBIT_AGENT_CMD` with the task; expect JSON. The action is marked `working` and
+   its lease is renewed every 30 seconds, so a slow agent is not mistaken for an abandoned
+   claim.
 5. `POST /api/v1/work/:id/agent-result` (Work) or `/agent/actions/:id/complete` (other) — report the result.
 6. `POST /api/v1/workflows/sync` — publish the workflows your installed skills declare (at
    start and every five minutes), so the workspace's workflow picker matches what your agent
@@ -125,6 +217,23 @@ never overwriting a skill you have edited:
 ```bash
 for s in skills/*/; do n=$(basename "$s"); [ -e "$DEST/$n" ] || cp -r "$s" "$DEST/"; done
 ```
+
+## Upgrading an existing install
+
+**The bridge does not auto-update.** This repository is a git clone; nothing pulls new
+code and Orbit cannot push to your machine. An existing install receives these fixes only
+when you update it:
+
+```bash
+cd ~/orbit-bridge
+git pull --ff-only
+./install-service.sh --user      # or --system, matching how it was installed
+systemctl --user restart orbit-bridge   # or: sudo systemctl restart orbit-bridge
+node bridge.mjs --check          # optional: post one verified round trip now
+```
+
+Until that is done, the old process keeps running old code and Orbit keeps showing the
+old readiness state. New pairing instructions only affect new connections.
 
 ## Security
 

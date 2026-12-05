@@ -17,7 +17,7 @@ import { spawn } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
-import { agentPayload } from './agent-payload.mjs';
+import { agentPayload, saveRawOutput } from './agent-payload.mjs';
 
 const HOME = process.env.HOME || homedir();
 
@@ -98,11 +98,20 @@ process.stdin.on('end', () => {
     }
     // Same contract as the OpenClaw adapter: the CLI prints the model's answer, and
     // the answer is the bridge's JSON object. Forward it whole, or the artifact a
-    // person asked for dies here.
-    const payload = agentPayload(clean);
+    // person asked for dies here. A malformed answer is typed and the raw text is kept
+    // on disk — never forwarded, never printed as the answer.
+    const payload = agentPayload(out);
     if (!payload.reply) {
-      process.stderr.write(`hermes returned an empty reply\n`);
+      const saved = saveRawOutput(out);
+      process.stderr.write(
+        `hermes returned no readable answer (${payload.reason || 'unparsed'})` +
+        `${saved ? `; raw output saved to ${saved}` : ''}\n`,
+      );
       process.exit(1);
+    }
+    if (payload.truncated) {
+      const saved = saveRawOutput(out);
+      process.stderr.write(`hermes reply truncated${saved ? `; raw output saved to ${saved}` : ''}\n`);
     }
     process.stdout.write(JSON.stringify(payload));
   });

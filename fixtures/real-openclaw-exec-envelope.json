@@ -1,0 +1,35 @@
+{
+  "ok": true,
+  "status": "ok",
+  "final": "{\"reply\":\"ready\"}",
+  "payloads": [
+    {
+      "text": "{\"reply\":\"ready\"}",
+      "mediaUrl": null
+    }
+  ],
+  "usage": {
+    "usageReport": {
+      "state": "available"
+    },
+    "input": 7437,
+    "output": 6,
+    "cacheRead": 256,
+    "cacheWrite": 0,
+    "total": 7699,
+    "cost": {
+      "total": 0.002239836
+    }
+  },
+  "costUsd": 0.002239836,
+  "codeModeEngaged": true,
+  "assistantTurns": 1,
+  "bridgeCalls": {
+    "search": 0,
+    "describe": 0,
+    "call": 0
+  },
+  "model": "deepseek-v4-flash",
+  "provider": "deepseek",
+  "sessionId": "af16d960-ebe7-4835-b8ad-c4c6d2730b2d"
+}

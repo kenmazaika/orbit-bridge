@@ -1,0 +1,1 @@
+`systemctl --user status <unit>` shows the status of a systemd user unit (add `--no-pager` for plain output).

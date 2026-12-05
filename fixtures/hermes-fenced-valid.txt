@@ -1,0 +1,5 @@
+For reference, here is a short note before the answer.
+
+```json
+{"reply":"Two lines.\n\nSecond line.","plan":{"goal":"g","steps":[]},"state":"awaiting_direction"}
+```

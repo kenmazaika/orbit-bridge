@@ -1,0 +1,1 @@
+The retry double-sends the digest. Check the queue before increasing the backoff.

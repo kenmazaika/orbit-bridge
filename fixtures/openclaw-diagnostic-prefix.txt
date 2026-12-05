@@ -1,0 +1,2 @@
+openclaw: Retrying with "/home/priya/.local/lib/node-v24.23.0/bin/node" (managed Gateway service; current Node failed runtime admission).
+{"ok":true,"status":"ok","final":"{\"reply\":\"Drafted it in the artifact.\",\"state\":\"awaiting_feedback\"}","payloads":[{"text":"Drafted it in the artifact."}],"sessionId":"019-example"}

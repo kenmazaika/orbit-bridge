@@ -1,44 +1,160 @@
-// D38 root cause: both adapters wrapped the model's answer as {reply: <whole text>}.
-// The person saw `{"reply":"…` in the chat and the artifact field never reached the
-// bridge, so "put it in an artifact" could only ever produce a promise.
+// The parser is the boundary between a runtime's transport and the person reading the
+// answer. These tests use captured runtime output (see fixtures/README.md), including the
+// v2 envelope that reached the chat pane, so the defect cannot come back unnoticed.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
+import { agentPayload, scanJsonObjects, redactSecrets, MAX_REPLY_CHARS } from '../agent-payload.mjs';
 
-const { agentPayload } = await import('../agent-payload.mjs');
+const fixture = (name) => readFileSync(new URL(`../fixtures/${name}`, import.meta.url), 'utf8');
 
-test('the envelope the prompt asked for is forwarded whole', () => {
-  const out = agentPayload('{"reply":"Drafted it.","artifact":{"title":"Supported versions","markdown":"# Drop 3.9"},"state":"awaiting_feedback"}');
-  assert.equal(out.reply, 'Drafted it.');
-  assert.equal(out.artifact.title, 'Supported versions');
+test('a real OpenClaw exec envelope yields its final reply', () => {
+  const out = agentPayload(fixture('real-openclaw-exec-envelope.json'));
+  assert.equal(out.reply, 'ready');
+  assert.equal(out.final, undefined, 'transport fields never leave the parser');
+  assert.equal(out.usage, undefined);
+  assert.equal(out.costUsd, undefined);
+});
+
+test('a real OpenClaw Gateway envelope yields result.payloads[0].text', () => {
+  const out = agentPayload(fixture('real-openclaw-gateway-envelope.json'));
+  assert.equal(out.reply, 'ready');
+  assert.equal(out.result, undefined);
+});
+
+test('a real OpenClaw error envelope fails instead of becoming chat text', () => {
+  const out = agentPayload(fixture('real-openclaw-error-envelope.json'));
+  assert.equal(out.reply, '');
+  assert.equal(out.unreadable, true);
+  assert.match(out.reason, /JSON without a readable reply|partial/);
+  assert.ok(!JSON.stringify(out).includes('api.openai.com'), 'no endpoint leaks');
+  assert.ok(!JSON.stringify(out).includes('cf-ray'));
+});
+
+test('a real envelope whose inner contract is malformed still recovers the reply', () => {
+  const out = agentPayload(fixture('real-openclaw-malformed-final-envelope.json'));
+  assert.equal(out.recovered, true);
+  assert.match(out.reply, /^Plan is ready — it's a three-sentence explanation/);
+  assert.equal(out.plan, undefined, 'malformed machine fields are not half-applied');
+  assert.ok(!out.reply.includes('"plan"'));
+  assert.ok(!JSON.stringify(out).includes('remaining'));
+});
+
+test('a real Hermes JSON answer is forwarded whole', () => {
+  const out = agentPayload(fixture('real-hermes-json-reply.txt'));
+  assert.equal(out.reply, 'ready');
+});
+
+test('real Hermes prose stays prose with its Markdown intact', () => {
+  const raw = fixture('real-hermes-prose.txt');
+  const out = agentPayload(raw);
+  assert.equal(out.reply, raw.trim());
+  assert.match(out.reply, /`systemctl --user status <unit>`/);
+});
+
+test('the v2 partial fenced envelope recovers exactly the human reply', () => {
+  const out = agentPayload(fixture('obs-01-partial-fenced-envelope.txt'));
+  assert.equal(out.recovered, true);
+  assert.equal(out.reply.length, 883, 'the 883-character reply, not the 3652-character envelope');
+  assert.ok(out.reply.startsWith('Read the brief and checked it end to end.'));
+  assert.ok(!out.reply.includes('```'), 'no code fence');
+  assert.ok(!out.reply.includes('"plan"'), 'no machine fields');
+  assert.ok(!out.reply.includes('"state"'));
+});
+
+test('the envelope that reached the chat pane is recovered the same way', () => {
+  const out = agentPayload(fixture('obs-02-chat-visible.txt'));
+  assert.equal(out.recovered, true);
+  assert.equal(out.reply.length, 883);
+  assert.ok(!out.reply.trimStart().startsWith('{'));
+});
+
+test('a partial envelope with a credential recovers the reply and redacts the secret', () => {
+  const out = agentPayload(fixture('hermes-partial-envelope-with-secret.txt'));
+  assert.equal(out.reply, 'Read the brief and checked it end to end.');
+  assert.ok(!JSON.stringify(out).includes('orb_live_'));
+  assert.ok(!JSON.stringify(out).includes('Bearer'));
+});
+
+test('two JSON objects: the later answer wins, the progress object is ignored', () => {
+  const out = agentPayload(fixture('openclaw-two-objects.txt'));
+  assert.equal(out.reply, 'Drafted it in the artifact.');
   assert.equal(out.state, 'awaiting_feedback');
 });
 
-test('a fenced or prefaced object still parses', () => {
-  const out = agentPayload('Here you go:\n```json\n{"reply":"Two lines.","plan":{"goal":"g","steps":[]}}\n```\n');
-  assert.equal(out.reply, 'Two lines.');
+test('a diagnostic prefix does not become the answer', () => {
+  const out = agentPayload(fixture('openclaw-diagnostic-prefix.txt'));
+  assert.equal(out.reply, 'Drafted it in the artifact.');
+});
+
+test('a Gateway envelope (derived) parses through result.payloads', () => {
+  const out = agentPayload(fixture('openclaw-gateway-envelope.json'));
+  assert.equal(out.reply, 'Drafted it in the artifact.');
+  assert.equal(out.result.summary, 'Draft saved');
+});
+
+test('a fenced or prefaced contract still parses with its plan', () => {
+  const out = agentPayload(fixture('hermes-fenced-valid.txt'));
+  assert.equal(out.reply, 'Two lines.\n\nSecond line.');
   assert.equal(out.plan.goal, 'g');
 });
 
-test('prose stays prose and is never rewritten', () => {
-  const out = agentPayload('  The retry double-sends the digest.  ');
-  assert.deepEqual(out, { reply: 'The retry double-sends the digest.' });
+test('a timestamped diagnostic plus prose plus a contract still parses', () => {
+  const out = agentPayload(fixture('hermes-diagnostic-and-object.txt'));
+  assert.equal(out.reply, 'The arithmetic reconciles.');
+  assert.equal(out.state, 'awaiting_direction');
 });
 
-test('a broken object falls back to the text instead of losing the answer', () => {
-  const out = agentPayload('{"reply": "unterminated');
-  assert.equal(out.reply, '{"reply": "unterminated');
-});
-
-test('an object without a reply is not treated as an answer', () => {
+test('a contract object with no reply is a failed turn, not a chat blob', () => {
   const out = agentPayload('{"artifact":{"title":"t","markdown":"m"}}');
-  assert.equal(out.reply, '{"artifact":{"title":"t","markdown":"m"}}');
+  assert.equal(out.reply, '');
+  assert.equal(out.unreadable, true);
 });
 
-test('both adapters forward the payload instead of re-wrapping it', () => {
+test('a reply that legitimately contains braces and backticks is preserved', () => {
+  const reply = 'Use `{"reply":"x"}` as the shape, then call ```npm test```.';
+  const out = agentPayload(`{"reply":${JSON.stringify(reply)},"state":"awaiting_feedback"}`);
+  assert.equal(out.reply, reply);
+});
+
+test('a very long reply is capped with an explicit notice, never silently dropped', () => {
+  const out = agentPayload(JSON.stringify({ reply: 'z'.repeat(MAX_REPLY_CHARS + 25) }));
+  assert.equal(out.truncated, true);
+  assert.equal(out.fullLength, MAX_REPLY_CHARS + 25);
+  assert.ok(out.reply.length > MAX_REPLY_CHARS);
+  assert.match(out.reply, /truncated here at 60000/);
+});
+
+test('an unterminated reply field still returns the substantive text with a notice', () => {
+  const out = agentPayload('{"reply":"The numbers reconcile and the date is a Tuesday, but the object');
+  assert.equal(out.recovered, true);
+  assert.match(out.reply, /^The numbers reconcile/);
+  assert.match(out.reply, /cut off mid-message/);
+});
+
+test('empty output is a typed failure, not an empty successful answer', () => {
+  assert.deepEqual(agentPayload('   \n\t '), { reply: '', unreadable: true, reason: 'empty output' });
+});
+
+test('braces inside JSON strings do not confuse the object scanner', () => {
+  const text = '{"reply":"a } b { c","plan":{"x":"}"}}';
+  assert.equal(scanJsonObjects(text).length, 1);
+  assert.equal(agentPayload(text).reply, 'a } b { c');
+});
+
+test('credential shapes are redacted from prose and replies', () => {
+  const raw = 'token orb_live_abcdefgh and sk-abcdefgh1234 plus Authorization: Bearer abcdefghijklmnop';
+  const red = redactSecrets(raw);
+  assert.ok(!red.includes('orb_live_abcdefgh'));
+  assert.ok(!red.includes('sk-abcdefgh1234'));
+  assert.ok(!red.includes('abcdefghijklmnop'));
+});
+
+test('both adapters parse the model answer instead of re-wrapping it', () => {
   for (const file of ['../agent-openclaw.mjs', '../agent-hermes.mjs']) {
     const src = readFileSync(new URL(file, import.meta.url), 'utf8');
     assert.match(src, /agentPayload\(/, `${file} must parse the model answer`);
     assert.doesNotMatch(src, /JSON\.stringify\(\{ reply: (clean|reply) \}\)/, `${file} must not re-wrap the text`);
+    assert.match(src, /saveRawOutput\(/, `${file} must preserve unreadable output on disk`);
   }
 });

@@ -14,6 +14,7 @@ import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { discoverWorkflows } from './scripts/orbit-workflow-catalog.mjs';
+import { agentPayload, redactSecrets, saveRawOutput } from './agent-payload.mjs';
 
 const BASE = (process.env.ORBIT_BASE || '').replace(/\/$/, '');
 const TOKEN = process.env.ORBIT_ARTIFACT_BRIDGE_TOKEN || process.env.ORBIT_TOKEN || '';
@@ -120,6 +121,9 @@ export function noSkillsLine(roots = []) {
 }
 
 let catalogSynced = false;
+// The last verified workflow count. `null` means "not known here", which the welcome
+// surface must treat as "no capability claim yet" — never as zero published workflows.
+let workflowCount = null;
 
 async function syncWorkflowCatalog() {
   let catalog;
@@ -140,10 +144,14 @@ async function syncWorkflowCatalog() {
       complete: true,
     });
     catalogSynced = true;
+    workflowCount = catalog.workflows.length;
     console.log(`orbit workflows: synced ${catalog.workflows.length} (deactivated ${r.deactivated || 0})`);
     if (catalog.skipped.length) {
       console.error(`orbit workflows: skipped ${catalog.skipped.length} (${catalog.skipped.map((s) => `${s.skill}:${s.reason}`).join(', ')})`);
     }
+    // A new capability was just published. Re-post the last verified round trip so the
+    // welcome page moves from "partial" to "ready" without waiting for the next recheck.
+    if (lastSelfCheck) void reportReadiness(lastSelfCheck);
     return true;
   } catch (e) {
     console.error(`workflow sync failed (keeping previous catalog): ${e.message}`);
@@ -175,13 +183,56 @@ function runAgent(prompt, timeoutMs = 10 * 60 * 1000) {
     child.on('error', reject);
     child.on('close', (code) => {
       clearTimeout(timer);
-      if (code !== 0) return reject(new Error(`agent exited ${code}: ${err.slice(-300)}`));
-      const m = out.match(/\{[\s\S]*\}/);
-      if (!m) return reject(new Error('agent produced no JSON'));
-      try { resolve(JSON.parse(m[0])); } catch (e) { reject(new Error(`bad JSON: ${e.message}`)); }
+      // Diagnostics stay on stderr; an error line is user-facing, so redact it even
+      // before the bridge logs it or posts it as an action failure.
+      if (code !== 0) return reject(new Error(redactSecrets(`agent exited ${code}: ${err.slice(-300)}`).trim()));
+      // The adapter's contract is one JSON object, but a custom ORBIT_AGENT_CMD may print
+      // prose or an envelope. Never re-parse with a greedy regex and never forward raw
+      // text when the answer is unreadable: fail the turn with a typed reason instead.
+      const payload = agentPayload(out);
+      if (!payload.reply) {
+        const saved = saveRawOutput(out);
+        return reject(new Error(
+          `agent response could not be read (${payload.reason || 'no readable answer'})` +
+          `${saved ? `; raw output saved to ${saved}` : ''}`,
+        ));
+      }
+      if (payload.truncated) console.error(`agent reply truncated at ${payload.fullLength} characters`);
+      resolve(payload);
     });
     child.stdin.end(prompt);
   });
+}
+
+/**
+ * Run one agent turn for a claimed action while keeping the claim alive.
+ *
+ * The lease is two minutes, but a real Work turn can take longer than that (a large
+ * context plus a slow provider). Without a heartbeat the queue treats the claim as
+ * abandoned, re-queues the step and eventually fails it, so the person sees a timeout
+ * even though the agent is still working. The hosted bridge already marks the action
+ * working on spawn; the public bridge now does the same and renews the lease.
+ */
+async function runActionAgent(a, token, prompt) {
+  let stopped = false;
+  const beat = () => {
+    if (stopped) return;
+    void call(`/agent/actions/${enc(a.id)}/heartbeat`, 'POST', { token }).catch((e) => {
+      console.error(`heartbeat ${a.id}: ${e.message}`);
+    });
+  };
+  // Mark working immediately: a started Work step is never re-queued automatically.
+  await call(`/agent/actions/${enc(a.id)}/progress`, 'POST', { status: 'working', token }).catch((e) => {
+    console.error(`progress ${a.id}: ${e.message}`);
+  });
+  const timer = setInterval(beat, 30_000);
+  timer.unref?.();
+  try {
+    return await runAgent(prompt);
+  } finally {
+    stopped = true;
+    clearInterval(timer);
+  }
 }
 
 
@@ -253,10 +304,116 @@ async function writeSelfCheck(result) {
   }
 }
 
+// --------------------------------------------------------------- readiness ---
+// Orbit can already see the bridge polling, but that is only liveness. The welcome
+// page distinguishes "connected" from "the agent answered" from "the install is
+// durable", and only this report carries the latter two. Post every real round-trip
+// result (success and failure) so a later agent break overwrites a stale "ready".
+//
+// `durable` is deliberately not inferred from "a process exists" or even from "a
+// service unit exists". The installer records what it actually verified:
+//   - supervisor: systemd-user | systemd-system | launchd | none
+//   - linger (user units only): whether logind will keep the user manager after logout
+//   - reboot_verified: 1 only after a real boot start has been observed. The installer
+//     writes 0 and never claims otherwise.
+let lastSelfCheck = null;
+
+function truthyEnv(name) {
+  const v = String(process.env[name] ?? '').trim();
+  if (v === '1' || v.toLowerCase() === 'true' || v.toLowerCase() === 'yes') return true;
+  if (v === '0' || v.toLowerCase() === 'false' || v.toLowerCase() === 'no') return false;
+  return null;
+}
+
+function installInfo() {
+  const declared = String(process.env.ORBIT_BRIDGE_INSTALL || '').trim();
+  const supervisorDeclared = String(process.env.ORBIT_BRIDGE_SUPERVISOR || '').trim();
+  const underSystemd = Boolean(process.env.INVOCATION_ID || process.env.JOURNAL_STREAM);
+  const underLaunchd = Boolean(process.env.XPC_SERVICE_NAME);
+  const install = declared === 'service' || declared === 'manual'
+    ? declared
+    : (underSystemd || underLaunchd ? 'service' : 'manual');
+  const supervisor = supervisorDeclared
+    || (underSystemd ? 'systemd' : underLaunchd ? 'launchd' : 'none');
+  return {
+    install,
+    supervisor,
+    linger: truthyEnv('ORBIT_BRIDGE_LINGER'),
+    reboot_verified: truthyEnv('ORBIT_BRIDGE_REBOOT_VERIFIED'),
+  };
+}
+
+async function reportReadiness(result) {
+  if (!result) return false;
+  const info = installInfo();
+  const body = {
+    at: result.at || new Date().toISOString(),
+    checks: {
+      orbit_api: { ok: result.checks?.orbit_api?.ok === true },
+      agent_reply: { ok: result.checks?.agent_reply?.ok === true },
+    },
+    install: info.install,
+    install_detail: {
+      supervisor: info.supervisor,
+      linger: info.linger,
+      reboot_verified: info.reboot_verified,
+    },
+    workflows: workflowCount,
+  };
+  try {
+    const saved = await call('/connections/readiness', 'POST', body);
+    const claims = ['connected'];
+    if (body.checks.agent_reply.ok) claims.push('communication');
+    if (body.workflows !== null) claims.push(`${body.workflows} workflow${body.workflows === 1 ? '' : 's'}`);
+    console.log(`readiness: reported ${body.checks.orbit_api.ok && body.checks.agent_reply.ok ? 'ok' : 'not ok'} ` +
+      `(${claims.join(', ')}; install=${info.install}${info.supervisor !== 'none' ? `/${info.supervisor}` : ''})` +
+      `${saved?.state ? ` -> ${saved.state}` : ''}`);
+    return true;
+  } catch (e) {
+    // A readiness POST must never take the poller down; the next recheck retries it.
+    console.error(`readiness report failed: ${e.message}`);
+    return false;
+  }
+}
+
+// A startup-only check goes stale: the bridge can keep polling (last_used_at stays
+// fresh) while the agent later breaks. Re-run the round trip periodically and after
+// repeated action failures, and post every outcome.
+const SELFCHECK_INTERVAL_MS = Math.max(60_000, Number(process.env.ORBIT_BRIDGE_SELFCHECK_MS || 10 * 60 * 1000));
+let selfCheckRunning = false;
+let actionRunning = false;
+
+async function refreshReadiness() {
+  // Never run the periodic self-check alongside a Work turn: two agent processes can
+  // contend on the runtime's own state (OpenClaw's slow-transaction guard fails a turn)
+  // and the action is the more important use of the agent.
+  if (selfCheckRunning || actionRunning) return;
+  selfCheckRunning = true;
+  try {
+    const check = await selfCheck()
+      .catch((e) => ({ ok: false, checks: { selfcheck: { ok: false, error: e.message } }, at: new Date().toISOString() }));
+    lastSelfCheck = check;
+    await writeSelfCheck(check);
+    reportSelfCheck(check);
+    await reportReadiness(check);
+  } finally {
+    selfCheckRunning = false;
+  }
+}
+
+function scheduleReadinessRefresh() {
+  const timer = setInterval(() => { void refreshReadiness(); }, SELFCHECK_INTERVAL_MS);
+  timer.unref?.();
+}
+
 if (CHECK_ONLY) {
   selfCheck()
     .then(async (result) => {
+      lastSelfCheck = result;
       await writeSelfCheck(result);
+      // `--check` is the diagnostic a person or installer runs after a repair; it should
+      // update Orbit too, not only the local file.
+      await reportReadiness(result);
       process.stdout.write(JSON.stringify(result, null, 2) + '\n');
       process.exit(result.ok ? 0 : 1);
     })
@@ -484,7 +641,7 @@ const handlers = {
 
 async function workAction(a, token) {
   const ctx = await workState(a);
-  const out = await runAgent(workPrompt(a, ctx));
+  const out = await runActionAgent(a, token, workPrompt(a, ctx));
   const plan = out.plan && typeof out.plan === 'object' ? out.plan : null;
   // Deliverable first, action second: the artifact is created before the turn is
   // reported complete, so a failure reaches the human in the same reply instead of
@@ -495,6 +652,12 @@ async function workAction(a, token) {
     catch (e) { artifact = { error: e.message }; }
   }
   let reply = String(out.reply || '');
+  // A recovered reply means the object around it was malformed. Say so when the fields
+  // that make a plan actionable were lost, rather than letting "Plan is ready" stand
+  // alone as if the steps had arrived.
+  if (out.recovered && !plan && !out.result && !out.artifact) {
+    reply = `${reply}${reply ? '\n\n' : ''}_[Part of the agent's structured response could not be read, so its plan/result fields were not applied.]_`;
+  }
   if (artifact?.error) {
     reply = `${reply}${reply ? '\n\n' : ''}The artifact could not be created (${artifact.error}), so nothing was saved to Artifacts — the text above is the only copy.`;
   }
@@ -523,7 +686,7 @@ async function workAction(a, token) {
 }
 
 async function artifactAction(a, token) {
-  const out = await runAgent(artifactPrompt(a));
+  const out = await runActionAgent(a, token, artifactPrompt(a));
   if (out.reply) await call(`/agent/actions/${enc(a.id)}/progress`, 'POST', { status: 'working', reply: out.reply, token });
 
   if (out.review && Array.isArray(out.review.findings)) {
@@ -551,13 +714,13 @@ async function artifactAction(a, token) {
 }
 
 async function inboxAction(a, token) {
-  const out = await runAgent(inboxPrompt(a));
+  const out = await runActionAgent(a, token, inboxPrompt(a));
   if (out.reply) await call(`/agent/actions/${enc(a.id)}/progress`, 'POST', { status: 'working', reply: out.reply, token });
   await call(`/agent/actions/${enc(a.id)}/complete`, 'POST', { reply: out.reply || '', token });
 }
 
 async function mastheadAction(a, token) {
-  const out = await runAgent(mastheadPrompt(a));
+  const out = await runActionAgent(a, token, mastheadPrompt(a));
   const asset = out.asset || {};
   if (!asset.dataBase64) throw new Error('masthead_missing: agent returned no image bytes');
   const uploaded = await call(`/artifacts/${enc(a.article_id)}/images`, 'POST', {
@@ -577,7 +740,7 @@ async function mastheadAction(a, token) {
 async function publishAction(a, token) {
   if (process.env.ORBIT_PUBLISH_ENABLED !== '1') throw new Error('publish_not_enabled: set ORBIT_PUBLISH_ENABLED=1 to allow publishing');
   if (a.options?.confirm !== true) throw new Error('publish_not_confirmed: resubmit with options.confirm = true');
-  const out = await runAgent(publishPrompt(a));
+  const out = await runActionAgent(a, token, publishPrompt(a));
   if (!out.publication?.url) throw new Error('publish_failed: agent returned no publication url');
   await call(`/artifacts/${enc(a.article_id)}/publication`, 'POST', {
     status: 'published', revisionId: a.base?.id, detail: { reply: out.reply, url: out.publication.url },
@@ -612,32 +775,59 @@ async function main() {
   // Run in the service's own environment, before any work is claimed, so a
   // broken spawn surfaces at setup instead of mid-conversation.
   const check = await selfCheck().catch((e) => ({ ok: false, checks: { selfcheck: { ok: false, error: e.message } }, at: new Date().toISOString() }));
+  lastSelfCheck = check;
   await writeSelfCheck(check);
   reportSelfCheck(check);
   // Before any work can be claimed: a workspace with an empty picker looks broken
   // even when the agent is fine, so publish the catalog in the same startup window.
   await syncWorkflowCatalog();
+  // Report after the catalog scan so the readiness payload carries the real workflow
+  // count. The report is what makes Orbit's state match this machine; it is posted even
+  // when the round trip failed, so a broken agent cannot sit behind a stale "ready".
+  await reportReadiness(check);
   scheduleCatalogSync();
+  scheduleReadinessRefresh();
   let backoff = INTERVAL;
+  // Repeated failures are evidence the agent changed after startup; re-verify rather
+  // than keep polling and showing the last good result.
+  let consecutiveFailures = 0;
+  const noteFailure = () => {
+    consecutiveFailures += 1;
+    if (consecutiveFailures >= 3) {
+      consecutiveFailures = 0;
+      void refreshReadiness();
+    }
+  };
   for (;;) {
     try {
       const { requests = [] } = await call('/agent/actions');
       for (const a of requests) {
-        try { await processAction(a); }
+        actionRunning = true;
+        try { await processAction(a); consecutiveFailures = 0; }
         catch (e) {
           console.error(`action ${a.id} failed: ${e.message}`);
-          try { await call(`/agent/actions/${enc(a.id)}/fail`, 'POST', { error: e.message, retryable: true }); } catch {}
+          noteFailure();
+          try { await call(`/agent/actions/${enc(a.id)}/fail`, 'POST', { error: redactSecrets(e.message), retryable: true }); } catch {}
+        } finally {
+          actionRunning = false;
         }
       }
       backoff = INTERVAL;
     } catch (e) {
       console.error(`poll: ${e.message}`);
+      noteFailure();
       backoff = Math.min(backoff * 2, 60000);
     }
     await sleep(backoff);
   }
 }
 
-export { workPrompt, workTranscript, workAction, workSessionBlock, workState, workArtifactId };
+export {
+  workPrompt, workTranscript, workAction, workSessionBlock, workState, workArtifactId,
+  // Test seams for the readiness report and the parser boundary. Importing this module
+  // does not start a poller (RUN_MAIN is false), so these are safe to exercise directly.
+  selfCheck, reportReadiness, refreshReadiness, installInfo, syncWorkflowCatalog,
+};
+export function workflowCountForTest() { return workflowCount; }
 
 if (RUN_MAIN && !CHECK_ONLY) main();

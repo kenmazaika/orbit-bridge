@@ -1,0 +1,36 @@
+{
+  "ok": true,
+  "status": "ok",
+  "final": "{\"reply\":\"Plan is ready — it's a three-sentence explanation, so one short pass and no tools.\",\"plan\":{\"goal\":\"Explain, in two or three sentences, why a per-user systemd service needs lingering enabled to survive logout.\",\"rationale\":\"This is a short factual explanation about the systemd user manager lifecycle; no repository inspection or tool use is needed, so the plan is a single drafting pass.\",\"steps\":[{\"title\":\"Anchor on the user manager's lifecycle\",\"detail\":\"A user's services run under `systemd --user` (the `user@UID.service` manager), which systemd-logind starts when that user's first session opens and tears down when the last session closes — taking the user's units with it.\"},{\"title\":\"Explain what lingering changes\",\"detail\":\"`loginctl enable-linger <user>` (the `Linger` property, recorded as `/var/lib/systemd/linger/<user>`) makes logind start that user manager at boot and leave it running with no sessions, so its services are not stopped at logout.\"},{\"title\":\"Draft and check the answer\",\"detail\":\"Write the two-to-three sentence answer covering both halves (default teardown at last logout; lingering keeps the manager alive), then verify it is within the sentence limit and uses no tools.\"}]},\"interaction\":null,\"result\":{\"summary\":\"Proposed a one-pass plan for a short explanatory answer about per-user systemd lingering; no work executed yet.\",\"verified\":[],\"links\":[],remaining\":\"Awaiting go-ahead to deliver the two-to-three sentence explanation.\"},\"continue\":false,\"state\":\"awaiting_direction\"}",
+  "payloads": [
+    {
+      "text": "{\"reply\":\"Plan is ready — it's a three-sentence explanation, so one short pass and no tools.\",\"plan\":{\"goal\":\"Explain, in two or three sentences, why a per-user systemd service needs lingering enabled to survive logout.\",\"rationale\":\"This is a short factual explanation about the systemd user manager lifecycle; no repository inspection or tool use is needed, so the plan is a single drafting pass.\",\"steps\":[{\"title\":\"Anchor on the user manager's lifecycle\",\"detail\":\"A user's services run under `systemd --user` (the `user@UID.service` manager), which systemd-logind starts when that user's first session opens and tears down when the last session closes — taking the user's units with it.\"},{\"title\":\"Explain what lingering changes\",\"detail\":\"`loginctl enable-linger <user>` (the `Linger` property, recorded as `/var/lib/systemd/linger/<user>`) makes logind start that user manager at boot and leave it running with no sessions, so its services are not stopped at logout.\"},{\"title\":\"Draft and check the answer\",\"detail\":\"Write the two-to-three sentence answer covering both halves (default teardown at last logout; lingering keeps the manager alive), then verify it is within the sentence limit and uses no tools.\"}]},\"interaction\":null,\"result\":{\"summary\":\"Proposed a one-pass plan for a short explanatory answer about per-user systemd lingering; no work executed yet.\",\"verified\":[],\"links\":[],remaining\":\"Awaiting go-ahead to deliver the two-to-three sentence explanation.\"},\"continue\":false,\"state\":\"awaiting_direction\"}",
+      "mediaUrl": null
+    }
+  ],
+  "usage": {
+    "usageReport": {
+      "state": "available"
+    },
+    "input": 1468,
+    "output": 1133,
+    "cacheRead": 7296,
+    "cacheWrite": 0,
+    "reasoningTokens": 788,
+    "total": 9897,
+    "cost": {
+      "total": 0.0018437759999999999
+    }
+  },
+  "costUsd": 0.0018437759999999999,
+  "codeModeEngaged": true,
+  "assistantTurns": 1,
+  "bridgeCalls": {
+    "search": 0,
+    "describe": 0,
+    "call": 0
+  },
+  "model": "deepseek-v4-flash",
+  "provider": "deepseek",
+  "sessionId": "9dac4494-2c6e-49ac-bba8-371b4fa3837a"
+}

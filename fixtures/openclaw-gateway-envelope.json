@@ -1,0 +1,8 @@
+{
+  "result": {
+    "payloads": [
+      { "text": "{\"reply\":\"Drafted it in the artifact.\",\"plan\":null,\"result\":{\"summary\":\"Draft saved\",\"verified\":[],\"remaining\":null},\"state\":\"awaiting_feedback\"}" }
+    ]
+  },
+  "finalAssistantVisibleText": "Drafted it in the artifact."
+}

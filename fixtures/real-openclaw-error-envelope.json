@@ -1,0 +1,13 @@
+{
+  "ok": false,
+  "status": "error",
+  "final": "",
+  "payloads": [],
+  "model": null,
+  "provider": null,
+  "sessionId": "f3cbc44e-cd36-41b7-9a5b-7b74bf2bf44d",
+  "error": {
+    "message": "unexpected status 401 Unauthorized: Missing bearer or basic authentication in header, url: https://api.openai.com/v1/responses, cf-ray: a65132841d3146c7-LAX, request id: req_0b1d7c8ce36b45a6b9584e0c4635d6b7",
+    "kind": "exception"
+  }
+}
