@@ -6,6 +6,7 @@
 // forever. An install whose env file already names the API root must keep working.
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 
 process.env.ORBIT_BASE = 'https://orbit.test';
 process.env.ORBIT_ARTIFACT_BRIDGE_TOKEN = 'test-token';
@@ -26,4 +27,12 @@ test('an env file that already names the API root is left alone', () => {
 test('an unset base stays empty so the config guard still fires', () => {
   assert.equal(apiRoot(''), '');
   assert.equal(apiRoot(undefined), '');
+});
+
+test('the README documents the origin form the bridge normalizes', () => {
+  const readme = readFileSync(new URL('../README.md', import.meta.url), 'utf8');
+  const documented = readme.match(/^export ORBIT_BASE=(\S+)$/m);
+  assert.ok(documented, 'README has the Configure line for ORBIT_BASE');
+  assert.equal(/\/api\/v1$/.test(documented[1]), false, 'README must document the origin, not the API root');
+  assert.equal(apiRoot(documented[1]), `${documented[1]}/api/v1`, 'the documented value normalizes to the API root');
 });

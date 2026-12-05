@@ -46,6 +46,8 @@ export ORBIT_AGENT_CMD="your-agent-command"          # reads prompt on stdin, pr
 export ORBIT_BRIDGE_WORKER="my-agent"                # name shown in Orbit
 ```
 
+`ORBIT_BASE` is the **Orbit origin** — the site root, exactly as the setup instruction writes it. The API lives under `/api/v1` and the bridge adds that prefix itself. An older env file that already ends in `/api/v1` keeps working; an empty value is still refused by the config guard.
+
 `ORBIT_AGENT_CMD` is how the bridge talks to your agent. It receives the full task on **stdin** and must print a single JSON object on **stdout**.
 
 ### OpenClaw
