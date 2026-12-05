@@ -156,15 +156,20 @@ It writes `~/.cache/orbit-bridge/selfcheck.json`, prints the result, and posts i
 The adapters unwrap the runtime's transport before anything reaches Orbit. Supported
 inputs include the OpenClaw exec envelope (`final`), the OpenClaw Gateway envelope
 (`result.payloads[].text`), fenced or prefaced contracts, several JSON objects on one
-stream, a diagnostic line before the answer, and plain prose from Hermes.
+stream, a diagnostic line before the answer, plain prose from Hermes, and ordinary prose
+or Markdown carried inside a valid envelope. The complete input-to-output contract — the
+ten supported input classes, ordering, and failure semantics — is
+[`docs/response-contract.md`](docs/response-contract.md).
 
-If the model's object is malformed but its `reply` string is complete, the reply is
-recovered and the unreadable machine fields are **not** half-applied; a Work turn says so
-when a plan was lost. If nothing readable can be recovered, the turn fails with a neutral
-message. The raw output is kept on the user's machine at
-`~/.cache/orbit-bridge/last-agent-output.txt` (mode 0600) for diagnosis — never in the
-chat pane, and never in Orbit. Credential-shaped strings are redacted before a reply is
-posted.
+An empty response is a failed turn, not a successful blank answer. A runtime error
+envelope (`ok:false` / `status:"error"` / an `error` object) fails even when its `final`
+contains a readable error sentence, and that text is never posted. If the model's object
+is malformed but its `reply` string is complete, the reply is recovered and the unreadable
+machine fields are **not** half-applied; a Work turn says so when a plan was lost. If
+nothing readable can be recovered, the turn fails with a neutral message. The raw output
+is kept on the user's machine at `~/.cache/orbit-bridge/last-agent-output.txt` (mode 0600)
+for diagnosis — never in the chat pane, and never in Orbit. Credential-shaped strings are
+redacted before a reply is posted.
 
 ## What it does
 

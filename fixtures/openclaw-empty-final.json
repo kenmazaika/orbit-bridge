@@ -1,0 +1,14 @@
+{
+  "ok": true,
+  "status": "ok",
+  "final": "",
+  "payloads": [],
+  "usage": {
+    "input": 40,
+    "output": 0,
+    "total": 40
+  },
+  "model": "deepseek-chat",
+  "provider": "deepseek",
+  "sessionId": "0b1c2d3e-4f50-4a6b-8c7d-9e0f1a2b3c4d"
+}

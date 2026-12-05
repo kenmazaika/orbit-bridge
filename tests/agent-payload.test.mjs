@@ -150,6 +150,72 @@ test('credential shapes are redacted from prose and replies', () => {
   assert.ok(!red.includes('abcdefghijklmnop'));
 });
 
+// The j3792e17 journey captured a clean OpenClaw envelope whose `final` was ordinary prose
+// ("pong") - the first real conversational reply a new install makes. The parser treated the
+// outer envelope as structured output and failed the turn: empty reply, exit 1. The fixture is
+// the captured 537-character stdout reconstructed from the same run's post-fix ping envelope
+// (only the two `final`/`payloads` strings differ: ready -> pong). See fixtures/README.md.
+test('j3792e17: ordinary prose inside a valid OpenClaw envelope is the reply', () => {
+  const raw = fixture('j3792e17-openclaw-prose-final.json');
+  // The archived failure records a 537-character stdout; this reconstruction from the same
+  // run's post-fix envelope is within a character (the usage counters differ by one digit).
+  assert.ok(Math.abs(raw.trimEnd().length - 537) <= 2, `captured shape, got ${raw.trimEnd().length} chars`);
+  assert.match(raw, /"final": "pong"/);
+  assert.match(raw, /"ok": true/);
+  const out = agentPayload(raw);
+  assert.equal(out.reply, 'pong');
+  assert.equal(out.unreadable, undefined);
+  assert.equal(out.ok, undefined, 'transport fields never leave the parser');
+  assert.equal(out.status, undefined);
+  assert.equal(out.usage, undefined);
+  assert.equal(out.sessionId, undefined);
+});
+
+test('Markdown inside a valid OpenClaw envelope stays Markdown', () => {
+  const raw = fixture('openclaw-markdown-final.json');
+  const out = agentPayload(raw);
+  assert.equal(out.reply, JSON.parse(raw).final);
+  assert.match(out.reply, /^# Pong/m);
+  assert.match(out.reply, /- ordinary prose survives/);
+});
+
+test('prose that quotes the contract in inline code stays prose', () => {
+  const text = 'Use `{"reply":"x"}` when the prompt asks for JSON.';
+  const raw = JSON.stringify({ ok: true, status: 'ok', final: text, payloads: [{ text }] });
+  assert.equal(agentPayload(raw).reply, text);
+});
+
+test('a prefaced fenced contract inside an envelope is still parsed', () => {
+  const text = 'Here is the object:\n```json\n{"reply":"Drafted.","plan":{"goal":"g"}}\n```';
+  const raw = JSON.stringify({ ok: true, status: 'ok', final: text, payloads: [{ text }] });
+  const out = agentPayload(raw);
+  assert.equal(out.reply, 'Drafted.');
+  assert.equal(out.plan.goal, 'g');
+});
+
+test('an envelope with several output records reports the final answer, not an earlier record', () => {
+  const out = agentPayload(fixture('openclaw-multiple-payloads.json'));
+  assert.equal(out.reply, 'Final answer: the launch date is March 9, 2027.');
+  assert.ok(!out.reply.startsWith('Working on it'), 'the progress record is not the answer');
+});
+
+test('a valid envelope with no text is an empty failure, not a successful empty reply', () => {
+  const out = agentPayload(fixture('openclaw-empty-final.json'));
+  assert.equal(out.reply, '');
+  assert.equal(out.unreadable, true);
+});
+
+test('a runtime error envelope with a prose final still fails and never leaks the error text', () => {
+  const out = agentPayload(fixture('openclaw-runtime-error-with-prose-final.json'));
+  assert.equal(out.reply, '');
+  assert.equal(out.unreadable, true);
+  assert.equal(out.runtimeError, true);
+  assert.match(out.reason, /runtime error/i);
+  assert.ok(!JSON.stringify(out).includes('sk-abcdefghijklmnop1234'), 'no credential leaks');
+  assert.ok(!JSON.stringify(out).includes('api.openai.com'), 'no endpoint leaks');
+  assert.ok(!JSON.stringify(out).includes('Bearer'), 'no auth header leaks');
+});
+
 test('both adapters parse the model answer instead of re-wrapping it', () => {
   for (const file of ['../agent-openclaw.mjs', '../agent-hermes.mjs']) {
     const src = readFileSync(new URL(file, import.meta.url), 'utf8');

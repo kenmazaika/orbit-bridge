@@ -1,0 +1,23 @@
+{
+  "ok": true,
+  "status": "ok",
+  "final": "Final answer: the launch date is March 9, 2027.",
+  "payloads": [
+    {
+      "text": "Working on it: checking the outline.",
+      "mediaUrl": null
+    },
+    {
+      "text": "Final answer: the launch date is March 9, 2027.",
+      "mediaUrl": null
+    }
+  ],
+  "usage": {
+    "input": 900,
+    "output": 24,
+    "total": 924
+  },
+  "model": "deepseek-chat",
+  "provider": "deepseek",
+  "sessionId": "6a2b3c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d"
+}

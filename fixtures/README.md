@@ -27,6 +27,7 @@ secret fixture is a placeholder, not a key.
 | `real-openclaw-malformed-final-envelope.json` | the same exec envelope from a Work plan turn | The envelope is valid JSON but its `final` contract is one stray quote short (`…,"links":[],remaining\":\"…`). The reply string is complete; recover it, do not half-apply the plan. |
 | `real-hermes-json-reply.txt` | `hermes -z '<self-test prompt>' --cli` | Hermes prints the contract object directly on stdout. |
 | `real-hermes-prose.txt` | `hermes -z '<ordinary question>' --cli` | A legitimate prose answer with Markdown code spans; must stay prose. |
+| `j3792e17-openclaw-prose-final.json` | j3792e17 journey (2026-12-05, OpenClaw 2026.12.3): a valid `openclaw agent exec --json` envelope whose `final` and `payloads[0].text` were the ordinary prose `pong` | The P0 regression: the previous parser returned an empty reply and exit 1 on the first real conversational answer. Reconstructed from the same run's archived post-fix ping envelope (`pre-orbit-openclaw-ping.txt`) by changing only `ready`→`pong`; 536 characters vs the recorded 537 (the usage counters differ by a digit). |
 | `obs-01-partial-fenced-envelope.txt` | v2 eval `state/work_6f479d95593f.json` (agent message) | The original defect: 3652 chars, fenced contract, 8 `{` vs 7 `}`. The reply string is complete and recoverable (883 chars). |
 | `obs-02-chat-visible.txt` | v2 eval, the exact text the UI rendered | The envelope that reached the chat pane. Used for a UI-level assertion. |
 
@@ -45,6 +46,10 @@ exercise a transport shape that was not reproduced on this host, not a plausible
 | `hermes-diagnostic-and-object.txt` | a timestamped INFO line, prose, then the contract object. |
 | `hermes-partial-envelope-with-secret.txt` | an incomplete outer object whose nested `plan.detail` contains a fake token; recover the reply and never render the token. |
 | `hermes-prose.txt` | a short prose answer. |
+| `openclaw-markdown-final.json` | exec envelope whose `final` is Markdown (heading, list, code span). |
+| `openclaw-multiple-payloads.json` | exec envelope with a progress record followed by the final record; the final answer must win. |
+| `openclaw-empty-final.json` | exec envelope with `final:""` and no payloads; an empty turn must fail, not succeed blankly. |
+| `openclaw-runtime-error-with-prose-final.json` | `{ok:false,status:"error",final:"Error: … Bearer sk-…",error:{…}}`; a runtime failure must fail even when its final is readable, and must not leak the credential/endpoint. |
 
 ## Re-capturing
 

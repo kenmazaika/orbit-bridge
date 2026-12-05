@@ -1,0 +1,31 @@
+{
+  "ok": true,
+  "status": "ok",
+  "final": "pong",
+  "payloads": [
+    {
+      "text": "pong",
+      "mediaUrl": null
+    }
+  ],
+  "usage": {
+    "usageReport": {
+      "state": "available"
+    },
+    "input": 511,
+    "output": 1,
+    "cacheRead": 9984,
+    "cacheWrite": 0,
+    "total": 10496
+  },
+  "codeModeEngaged": false,
+  "assistantTurns": 1,
+  "bridgeCalls": {
+    "search": 0,
+    "describe": 0,
+    "call": 0
+  },
+  "model": "deepseek-chat",
+  "provider": "deepseek",
+  "sessionId": "2796f697-3e18-4386-914a-4fbd2f3f80d7"
+}

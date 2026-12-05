@@ -101,8 +101,51 @@ function tryParse(text) {
   }
 }
 
+/**
+ * A runtime error envelope is a failed turn, not an answer. Its `final`/`payloads` may
+ * contain an error sentence (with an endpoint, an auth header or a credential); that text
+ * must never be posted as the agent's reply. Recognize the documented OpenClaw shapes:
+ * `{ok:false,status:"error",error:{…}}`, and the same with status alone or an error field.
+ */
+function isRuntimeFailure(value) {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
+  const status = typeof value.status === 'string' ? value.status.toLowerCase() : '';
+  if (value.ok === false || status === 'error' || status === 'failed' || status === 'failure') return true;
+  if (value.error !== undefined && value.error !== null && value.error !== '') return true;
+  return false;
+}
+
+/** The authoritative (last) object in a stream: the whole text, else the last complete object. */
+function lastParsedObject(raw) {
+  const whole = tryParse(raw);
+  if (whole) return whole;
+  const objects = scanJsonObjects(raw).map(tryParse).filter(Boolean);
+  return objects.length ? objects[objects.length - 1] : null;
+}
+
+/**
+ * A runtime's own text carrier is the human answer when it is not a structured document.
+ * A leading `{`/`[` (after an optional code fence) is a contract attempt even when it does
+ * not parse, and a `"reply":` marker outside inline code is the same signal. Everything
+ * else — a sentence, Markdown, a list — is prose and must survive as the reply. Inline code
+ * spans are excluded so a prose answer may quote the contract shape; fenced blocks are not,
+ * so a prefaced or fenced contract is still handed to `fromText`/recovery.
+ */
+function carrierProse(text) {
+  if (typeof text !== 'string') return null;
+  const stripped = stripAnsi(text).trim();
+  if (!stripped) return null;
+  const unfenced = stripped.replace(/^```[a-zA-Z0-9_-]*[^\S\r\n]*\r?\n?/, '');
+  if (/^[\[{]/.test(unfenced)) return null;
+  const outsideInline = unfenced.replace(/`[^`\n]*`/g, ' ');
+  if (/"reply"\s*:/.test(outsideInline)) return null;
+  const prose = redactSecrets(stripLeadingDiagnostics(stripped)).trim();
+  return prose ? { reply: prose } : null;
+}
+
 function asPayload(value, depth) {
   if (depth > 8 || !value || typeof value !== 'object') return null;
+  if (isRuntimeFailure(value)) return null;
   if (Array.isArray(value)) {
     for (let i = value.length - 1; i >= 0; i -= 1) {
       const found = asPayload(value[i], depth + 1);
@@ -121,25 +164,45 @@ function asPayload(value, depth) {
     return value;
   }
 
+  // Carrier order is contract order: the runtime's explicit final answer first, then the
+  // payload/output records, which are printed in order (the last record is the final one).
+  // This is what stops a progress record from being reported as the answer to a person.
   const carriers = [];
-  if (value.result && typeof value.result === 'object') {
-    const result = value.result;
-    if (Array.isArray(result.payloads)) {
-      for (const p of result.payloads) carriers.push(typeof p === 'string' ? p : p?.text);
-    }
-    for (const key of ['text', 'final', 'output', 'content']) {
-      if (typeof result[key] === 'string') carriers.push(result[key]);
+  const push = (v) => { if (typeof v === 'string') carriers.push(v); };
+  push(value.final);
+  if (value.result && typeof value.result === 'object' && !Array.isArray(value.result)) {
+    push(value.result.final);
+  }
+  const payloadArrays = [];
+  if (value.result && typeof value.result === 'object' && Array.isArray(value.result.payloads)) {
+    payloadArrays.push(value.result.payloads);
+  }
+  if (Array.isArray(value.payloads)) payloadArrays.push(value.payloads);
+  for (const arr of payloadArrays) {
+    for (let i = arr.length - 1; i >= 0; i -= 1) {
+      const p = arr[i];
+      if (typeof p === 'string') push(p);
+      else if (p && typeof p === 'object') {
+        push(p.text);
+        push(p.final);
+        push(p.content);
+      }
     }
   }
-  if (Array.isArray(value.payloads)) {
-    for (const p of value.payloads) carriers.push(typeof p === 'string' ? p : p?.text);
+  if (value.result && typeof value.result === 'object' && !Array.isArray(value.result)) {
+    for (const key of ['text', 'output', 'content']) push(value.result[key]);
   }
-  for (const key of TEXT_CARRIERS) {
-    if (typeof value[key] === 'string') carriers.push(value[key]);
+  for (const key of ['finalAssistantRawText', 'finalAssistantVisibleText', 'text', 'message', 'output', 'content']) {
+    push(value[key]);
   }
 
   for (const carrier of carriers) {
-    if (typeof carrier !== 'string' || !carrier.trim()) continue;
+    if (!carrier || !carrier.trim()) continue;
+    // Prose wins over an embedded object, so an answer that quotes the contract in inline
+    // code is not replaced by its own example. Structured carriers (leading object, fence
+    // or `"reply":` marker) never reach this branch and are parsed/recovered below.
+    const prose = carrierProse(carrier);
+    if (prose) return prose;
     const found = fromText(carrier, depth + 1);
     if (found) return found;
   }
@@ -327,6 +390,19 @@ function capReply(payload) {
 export function agentPayload(text) {
   const raw = stripAnsi(text).trim();
   if (!raw) return { reply: '', unreadable: true, reason: 'empty output' };
+
+  // A genuine runtime failure is never a successful reply, even when its `final` is a
+  // readable error sentence. Check before any carrier extraction, and never return the
+  // error text (it can carry an endpoint, an auth header or a credential).
+  const authoritative = lastParsedObject(raw);
+  if (isRuntimeFailure(authoritative)) {
+    return {
+      reply: '',
+      unreadable: true,
+      runtimeError: true,
+      reason: `runtime error (${describeUnreadable(raw)})`,
+    };
+  }
 
   const found = fromText(raw);
   if (found && typeof found.reply === 'string' && found.reply.trim()) {

@@ -1,0 +1,26 @@
+{
+  "ok": true,
+  "status": "ok",
+  "final": "# Pong\n\nA **Markdown** answer, not an Orbit contract.\n\n- ordinary prose survives\n- so do `code spans`\n\nNothing here is a JSON object.",
+  "payloads": [
+    {
+      "text": "# Pong\n\nA **Markdown** answer, not an Orbit contract.\n\n- ordinary prose survives\n- so do `code spans`\n\nNothing here is a JSON object.",
+      "mediaUrl": null
+    }
+  ],
+  "usage": {
+    "usageReport": {
+      "state": "available"
+    },
+    "input": 511,
+    "output": 31,
+    "cacheRead": 9984,
+    "cacheWrite": 0,
+    "total": 10526
+  },
+  "codeModeEngaged": false,
+  "assistantTurns": 1,
+  "model": "deepseek-chat",
+  "provider": "deepseek",
+  "sessionId": "3f8f94a0-0d5c-4f22-9b31-9d1f0a6b7c11"
+}

@@ -1,0 +1,18 @@
+{
+  "ok": false,
+  "status": "error",
+  "final": "Error: upstream request failed with 401. Authorization: Bearer sk-abcdefghijklmnop1234",
+  "payloads": [
+    {
+      "text": "Error: upstream request failed with 401. Authorization: Bearer sk-abcdefghijklmnop1234",
+      "mediaUrl": null
+    }
+  ],
+  "error": {
+    "message": "unexpected status 401 Unauthorized, url: https://api.openai.com/v1/responses, cf-ray: a65132841d3146c7-LAX",
+    "kind": "exception"
+  },
+  "model": null,
+  "provider": null,
+  "sessionId": "f3cbc44e-cd36-41b7-9a5b-7b74bf2bf44d"
+}
