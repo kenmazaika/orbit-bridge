@@ -454,6 +454,30 @@ if (CHECK_ONLY) {
 
 const JSON_RULES = `Return ONLY one JSON object, no prose outside it. Never claim work you did not do; if something failed, say so in "reply".`;
 
+// Orbit's prompt carries Orbit's context, not the agent's. The agent may be the same
+// one the person works with outside Orbit, with its own workspace and session history.
+// Without naming that, a request that refers to "the plan we discussed" reads as a
+// request about *this* thread only: the agent says the material is missing even though
+// its own history holds it. Name the environment and the search tools explicitly; the
+// runtime's own tools are the only place that material lives.
+export function agentContext(env = process.env) {
+  const cmd = String(env.ORBIT_AGENT_CMD || '');
+  const hermes = /hermes/i.test(cmd);
+  const workspace = hermes
+    ? (env.ORBIT_HERMES_WORKSPACE || env.HOME || '')
+    : (env.ORBIT_OPENCLAW_WORKSPACE || (env.HOME ? join(env.HOME, '.openclaw', 'workspace') : ''));
+  const identity = hermes
+    ? `This run uses your Hermes profile "${env.ORBIT_HERMES_PROFILE || 'default'}".`
+    : `This run uses your OpenClaw agent "${env.ORBIT_OPENCLAW_AGENT || 'main'}".`;
+  const searchTool = hermes ? 'session_search' : 'sessions_search';
+  return `YOUR OWN WORKING CONTEXT (outside Orbit)
+- You are the same agent the person works with outside Orbit. Your own memory, skills and conversation history are available to you in this run. ${identity}
+${workspace ? `- Your persistent workspace is ${workspace}. You can read and search it with your own tools, and you can read files by absolute path.\n` : ''}- This prompt contains Orbit's task and Orbit's context; it is not a summary of everything you know. When the request refers to earlier work, a prior conversation, or material that is not already in this prompt, retrieve it with your own tools before asking the person to restate it or declaring it unavailable.
+- Search the way you would outside Orbit: use ${searchTool} on the distinctive nouns in the request and try more than one phrasing; search the workspace for relevant files as well. An empty memory search is not proof the material is absent — check session history and the workspace too.
+- If you searched and the material is genuinely not there, say what you searched and what is missing. Never invent missing details. When you do find prior work, name the source (session or file) in your reply.`;
+}
+
+
 // ---------------------------------------------------------------- prompts ---
 
 // The queue item is deliberately thin: it carries the action, not the thread.
@@ -533,7 +557,9 @@ Goal: ${w.goal || '(not set)'}
 Mode: ${mode}
 State: ${w.state || '(unknown)'}
 
-${genesis}CONVERSATION SO FAR (oldest to newest; "user" is the human you are talking to)
+${genesis}${agentContext()}
+
+CONVERSATION SO FAR (oldest to newest; "user" is the human you are talking to)
 ${transcript}
 
 ${planBlock}THIS TURN

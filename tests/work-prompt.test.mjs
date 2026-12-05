@@ -86,3 +86,39 @@ test('an invitation to act is the ball being with the human', () => {
   assert.match(p, /an invitation to act \(commit, publish, approve/);
   assert.match(p, /asks the human anything, it is "awaiting_feedback", not "completed"/);
 });
+
+// A Work request can refer to work the person did with the same agent *outside*
+// Orbit ("the plan we discussed"). Orbit's prompt carries only Orbit's thread, so it
+// has to name the agent's own workspace and session search; otherwise the agent
+// reads the missing context as genuinely absent and asks the person to restate it.
+test('the prompt names the agent’s own workspace and session history', () => {
+  const saved = {
+    cmd: process.env.ORBIT_AGENT_CMD,
+    oc: process.env.ORBIT_OPENCLAW_WORKSPACE,
+    her: process.env.ORBIT_HERMES_WORKSPACE,
+    prof: process.env.ORBIT_HERMES_PROFILE,
+  };
+  try {
+    process.env.ORBIT_AGENT_CMD = 'node agent-openclaw.mjs';
+    process.env.ORBIT_OPENCLAW_WORKSPACE = '/tmp/oc-workspace';
+    const oc = workPrompt({ action: 'work.execute', work_id: 'work_1' }, { state });
+    assert.match(oc, /\/tmp\/oc-workspace/, 'the OpenClaw workspace must be named');
+    assert.match(oc, /sessions_search/, 'OpenClaw’s session search must be named');
+    assert.match(oc, /not a summary of everything you know/, 'the agent must not treat this prompt as its whole memory');
+    assert.match(oc, /never invent missing details/i, 'the retrieval contract must forbid invention');
+
+    process.env.ORBIT_AGENT_CMD = 'node agent-hermes.mjs';
+    process.env.ORBIT_HERMES_WORKSPACE = '/tmp/hermes-workspace';
+    process.env.ORBIT_HERMES_PROFILE = 'gate';
+    const her = workPrompt({ action: 'work.execute', work_id: 'work_1' }, { state });
+    assert.match(her, /\/tmp\/hermes-workspace/, 'the Hermes workspace must be named');
+    assert.ok(her.includes('session_search') && !her.includes('sessions_search'),
+      'Hermes’ session search must be named, not OpenClaw’s');
+    assert.match(her, /profile "gate"/);
+  } finally {
+    process.env.ORBIT_AGENT_CMD = saved.cmd;
+    if (saved.oc === undefined) delete process.env.ORBIT_OPENCLAW_WORKSPACE; else process.env.ORBIT_OPENCLAW_WORKSPACE = saved.oc;
+    if (saved.her === undefined) delete process.env.ORBIT_HERMES_WORKSPACE; else process.env.ORBIT_HERMES_WORKSPACE = saved.her;
+    if (saved.prof === undefined) delete process.env.ORBIT_HERMES_PROFILE; else process.env.ORBIT_HERMES_PROFILE = saved.prof;
+  }
+});
