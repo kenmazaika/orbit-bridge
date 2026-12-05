@@ -237,8 +237,9 @@ fi
 # ---- write, reload, enable, restart -----------------------------------------
 # Metadata is written before the service starts so its first readiness report carries
 # the install facts instead of "unknown". set_env replaces a key, so re-running never
-# appends duplicates. REBOOT_VERIFIED is only ever set by an observed boot start; the
-# installer records 0 and Orbit does not claim reboot persistence from it.
+# appends duplicates. REBOOT_VERIFIED is written 0 as the starting value; the bridge
+# reports true only after it observes a boot start across two runs, and Orbit does not
+# claim reboot persistence from the stored 0.
 set_env() {
   local key="$1" value="$2" tmp
   tmp="$(mktemp)"

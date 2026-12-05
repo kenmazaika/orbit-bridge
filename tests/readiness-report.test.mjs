@@ -17,6 +17,8 @@ process.env.ORBIT_BRIDGE_INSTALL = 'service';
 process.env.ORBIT_BRIDGE_SUPERVISOR = 'systemd-user';
 process.env.ORBIT_BRIDGE_LINGER = '1';
 process.env.ORBIT_BRIDGE_REBOOT_VERIFIED = '0';
+// Boot evidence is persisted; keep it out of the real state directory in tests.
+process.env.ORBIT_BRIDGE_BOOT_STATE = join(mkdtempSync(join(tmpdir(), 'orbit-boot-')), 'boot.json');
 
 const bridge = await import('../bridge.mjs');
 
