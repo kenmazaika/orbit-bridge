@@ -21,7 +21,7 @@ const ROOT = join(HERE, '..');
 
 function shim(dir) {
   const file = join(dir, 'agent-shim.sh');
-  writeFileSync(file, '#!/bin/sh\nprintf "%s" "$*" > "$SHIM_LOG"\nprintf \'{"reply":"ok"}\'\n');
+  writeFileSync(file, '#!/bin/sh\nprintf "%s" "$*" > "$SHIM_LOG"\nprintf "%s" "${OPENCLAW_STATE_DIR-<unset>}" > "${SHIM_ENV_LOG:-/dev/null}"\nprintf \'{"reply":"ok"}\'\n');
   chmodSync(file, 0o755);
   return file;
 }
@@ -41,7 +41,7 @@ function runAdapter(adapter, { env, stdin }) {
 function baseEnv(dir, extra = {}) {
   const env = { ...process.env };
   for (const k of ['ORBIT_OPENCLAW_WORKSPACE', 'ORBIT_OPENCLAW_CONFIG', 'ORBIT_OPENCLAW_AGENT',
-    'ORBIT_OPENCLAW_STATE_DIR', 'ORBIT_OPENCLAW_MODEL', 'ORBIT_OPENCLAW_BIN',
+    'ORBIT_OPENCLAW_STATE_DIR', 'ORBIT_OPENCLAW_MODEL', 'ORBIT_OPENCLAW_BIN', 'OPENCLAW_STATE_DIR',
     'ORBIT_HERMES_WORKSPACE', 'ORBIT_HERMES_BIN', 'ORBIT_HERMES_MODEL']) delete env[k];
   Object.assign(env, { HOME: join(dir, 'home'), SHIM_LOG: join(dir, 'argv.txt') }, extra);
   mkdirSync(env.HOME, { recursive: true });
@@ -97,6 +97,50 @@ test('openclaw: a missing workspace is not passed as a literal cwd', async () =>
   const r = await runAdapter('agent-openclaw.mjs', { env, stdin: 'hello' });
   assert.equal(r.code, 0, r.err);
   assert.doesNotMatch(readFileSync(env.SHIM_LOG, 'utf8'), /--cwd/);
+});
+
+test('openclaw: an inherited per-call OPENCLAW_STATE_DIR is dropped', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'orbit-ocstate-'));
+  const env = baseEnv(dir, {
+    ORBIT_OPENCLAW_BIN: shim(dir),
+    SHIM_ENV_LOG: join(dir, 'state-dir.txt'),
+    OPENCLAW_STATE_DIR: join(tmpdir(), 'openclaw-agent-exec-abc123'),
+  });
+  const r = await runAdapter('agent-openclaw.mjs', { env, stdin: 'hello' });
+  assert.equal(r.code, 0, r.err);
+  assert.equal(readFileSync(env.SHIM_ENV_LOG, 'utf8'), '<unset>',
+    'the agent must not inherit a throwaway exec-shell state dir');
+});
+
+test('openclaw: an explicitly configured OPENCLAW_STATE_DIR survives', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'orbit-ocstate-'));
+  const state = join(dir, 'real-state');
+  mkdirSync(state, { recursive: true });
+  const env = baseEnv(dir, {
+    ORBIT_OPENCLAW_BIN: shim(dir),
+    SHIM_ENV_LOG: join(dir, 'state-dir.txt'),
+    OPENCLAW_STATE_DIR: state,
+  });
+  const r = await runAdapter('agent-openclaw.mjs', { env, stdin: 'hello' });
+  assert.equal(r.code, 0, r.err);
+  assert.equal(readFileSync(env.SHIM_ENV_LOG, 'utf8'), state);
+});
+
+test('openclaw: ORBIT_OPENCLAW_STATE_DIR is passed as --state-dir and the temp one is dropped', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'orbit-ocstate-'));
+  const state = join(dir, 'bridge-state');
+  mkdirSync(state, { recursive: true });
+  const env = baseEnv(dir, {
+    ORBIT_OPENCLAW_BIN: shim(dir),
+    SHIM_ENV_LOG: join(dir, 'state-dir.txt'),
+    ORBIT_OPENCLAW_STATE_DIR: state,
+    OPENCLAW_STATE_DIR: join(tmpdir(), 'openclaw-agent-exec-xyz789'),
+  });
+  const r = await runAdapter('agent-openclaw.mjs', { env, stdin: 'hello' });
+  assert.equal(r.code, 0, r.err);
+  const argv = readFileSync(env.SHIM_LOG, 'utf8');
+  assert.match(argv, new RegExp(`--state-dir ${state.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}( |$)`), argv);
+  assert.equal(readFileSync(env.SHIM_ENV_LOG, 'utf8'), '<unset>');
 });
 
 test('hermes: runs with --in in the agent workspace', async () => {

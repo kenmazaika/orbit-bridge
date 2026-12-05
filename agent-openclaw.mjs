@@ -12,6 +12,19 @@ import { agentPayload, saveRawOutput } from './agent-payload.mjs';
 
 const HOME = process.env.HOME || homedir();
 
+// OpenClaw's own exec tool exports OPENCLAW_STATE_DIR pointing at a throwaway per-call
+// directory (/tmp/openclaw-agent-exec-*). When the bridge is started from such a shell —
+// or from a unit that was written by one — every inherited `openclaw` invocation resolves
+// its config, agent database and workspace under that temp path, reports "no model
+// configured" and loses the user's real agent. Only an explicitly configured state dir
+// should survive; a per-call temp dir must not. The bridge's own ORBIT_OPENCLAW_STATE_DIR
+// is passed as `--state-dir` below and is unaffected.
+const inheritedStateDir = process.env.OPENCLAW_STATE_DIR || '';
+if (inheritedStateDir && inheritedStateDir !== process.env.ORBIT_OPENCLAW_STATE_DIR
+    && /(^|[/\\])openclaw-agent-exec-/.test(inheritedStateDir)) {
+  delete process.env.OPENCLAW_STATE_DIR;
+}
+
 // systemd starts the bridge without the user's shell profile, so a bare
 // `openclaw` can be ENOENT while working fine in a terminal. Resolve an absolute
 // path first; ORBIT_OPENCLAW_BIN still wins when the user set it.
