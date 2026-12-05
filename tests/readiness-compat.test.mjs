@@ -7,7 +7,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
-import { mkdtempSync } from 'node:fs';
+import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -36,37 +36,44 @@ function bridgeEnv(extra = {}) {
 // outside /api/v1 fall through to the SPA (HTML).
 async function sharedWorker({ readinessStatus = 404 } = {}) {
   const seen = [];
+  const reports = [];
   const server = createServer((req, res) => {
     const path = new URL(req.url, 'http://worker.test').pathname;
     seen.push(`${req.method} ${path}`);
-    if (path.startsWith('/api/v1/')) {
-      const route = path.slice('/api/v1'.length);
-      if (route === '/agent/actions') {
+    let body = '';
+    req.on('data', (d) => { body += d; });
+    req.on('end', () => {
+      if (path.startsWith('/api/v1/')) {
+        const route = path.slice('/api/v1'.length);
+        if (route === '/agent/actions') {
+          res.writeHead(200, { 'content-type': 'application/json' });
+          res.end(JSON.stringify({ requests: [] }));
+          return;
+        }
+        if (route === '/connections/readiness') {
+          try { reports.push(JSON.parse(body)); } catch { /* malformed */ }
+          res.writeHead(readinessStatus, { 'content-type': 'application/json' });
+          res.end(JSON.stringify({ error: readinessStatus === 404 ? 'not_found' : 'nope' }));
+          return;
+        }
+        if (route === '/workflows/sync') {
+          res.writeHead(200, { 'content-type': 'application/json' });
+          res.end(JSON.stringify({ ok: true, deactivated: 0 }));
+          return;
+        }
         res.writeHead(200, { 'content-type': 'application/json' });
-        res.end(JSON.stringify({ requests: [] }));
+        res.end('{}');
         return;
       }
-      if (route === '/connections/readiness') {
-        res.writeHead(readinessStatus, { 'content-type': 'application/json' });
-        res.end(JSON.stringify({ error: readinessStatus === 404 ? 'not_found' : 'nope' }));
-        return;
-      }
-      if (route === '/workflows/sync') {
-        res.writeHead(200, { 'content-type': 'application/json' });
-        res.end(JSON.stringify({ ok: true, deactivated: 0 }));
-        return;
-      }
-      res.writeHead(200, { 'content-type': 'application/json' });
-      res.end('{}');
-      return;
-    }
-    res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
-    res.end('<!doctype html><title>Orbit</title><div id="root"></div>');
+      res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
+      res.end('<!doctype html><title>Orbit</title><div id="root"></div>');
+    });
   });
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
   return {
     origin: `http://127.0.0.1:${server.address().port}`,
     seen,
+    reports,
     close: () => new Promise((resolve) => server.close(resolve)),
   };
 }
@@ -82,6 +89,34 @@ test('--check still passes when the deployment cannot store readiness', async ()
     assert.equal(result.ok, true, 'the round trip itself is what --check judges');
     assert.ok(worker.seen.includes('POST /api/v1/connections/readiness'),
       `an unsupported deployment must be asked, then tolerated: ${worker.seen.join(', ')}`);
+  } finally {
+    await worker.close();
+  }
+});
+
+test('a boot boundary observed by an earlier run reaches the real readiness POST', async (t) => {
+  let bootId = null;
+  try { bootId = readFileSync('/proc/sys/kernel/random/boot_id', 'utf8').trim(); } catch { /* not linux */ }
+  if (!bootId) return t.skip('this platform has no /proc boot identity');
+  const statePath = join(mkdtempSync(join(tmpdir(), 'orbit-compat-boot-')), 'boot.json');
+  writeFileSync(statePath, JSON.stringify({ boot_id: 'linux:previous-boot', reboot_verified: false }) + '\n');
+  const worker = await sharedWorker({ readinessStatus: 200 });
+  try {
+    await run(process.execPath, [BRIDGE, '--check'], {
+      env: bridgeEnv({
+        ORBIT_BASE: worker.origin,
+        ORBIT_BRIDGE_BOOT_STATE: statePath,
+        ORBIT_BRIDGE_INSTALL: 'service',
+        ORBIT_BRIDGE_SUPERVISOR: 'systemd-user',
+        ORBIT_BRIDGE_LINGER: '1',
+        ORBIT_BRIDGE_REBOOT_VERIFIED: '0',
+      }),
+      timeout: 60_000,
+    });
+    assert.equal(worker.reports.length, 1);
+    assert.equal(worker.reports[0].install_detail.reboot_verified, true,
+      'the real process start compared identities and reported the boot it crossed');
+    assert.equal(JSON.parse(readFileSync(statePath, 'utf8')).reboot_verified, true);
   } finally {
     await worker.close();
   }
