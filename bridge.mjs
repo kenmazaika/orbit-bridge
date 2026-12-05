@@ -32,6 +32,24 @@ const TOKEN = process.env.ORBIT_ARTIFACT_BRIDGE_TOKEN || process.env.ORBIT_TOKEN
 const CMD = process.env.ORBIT_AGENT_CMD || '';
 const WORKER = process.env.ORBIT_BRIDGE_WORKER || 'orbit-bridge';
 const INTERVAL = Number(process.env.ORBIT_BRIDGE_INTERVAL_MS || 4000);
+
+// The agent's Orbit skill talks to Orbit through the `orbit` CLI, which reads
+// ORBIT_URL and ORBIT_TOKEN (then ~/.config/orbit/config.json). The bridge's own
+// variables are ORBIT_BASE and ORBIT_ARTIFACT_BRIDGE_TOKEN, so without this the
+// CLI falls back to whatever the machine was last logged into — the wrong base
+// and the wrong workspace when the bridge is pointed anywhere else. Export the
+// same origin and runner key to the agent process so a skill call reaches the
+// workspace the task actually belongs to. ORBIT_WORK_SESSION lets `orbit artifact
+// revise` land on the right session.
+export function agentEnv(extra = {}) {
+  const origin = String(process.env.ORBIT_BASE || '').replace(/\/+$/, '').replace(/\/api\/v1$/, '');
+  return {
+    ...process.env,
+    ...(origin ? { ORBIT_URL: origin } : {}),
+    ORBIT_TOKEN: TOKEN,
+    ...extra,
+  };
+}
 // Running directly (systemd, `node bridge.mjs`) is different from being imported
 // by a test: only the former may start a poller or a self-check.
 function isEntryPoint() {
@@ -181,9 +199,9 @@ function scheduleCatalogSync() {
 }
 
 /** Run the agent command; it reads the prompt on stdin and prints one JSON object. */
-function runAgent(prompt, timeoutMs = 10 * 60 * 1000) {
+function runAgent(prompt, timeoutMs = 10 * 60 * 1000, env = agentEnv()) {
   return new Promise((resolve, reject) => {
-    const child = spawn('sh', ['-c', CMD], { stdio: ['pipe', 'pipe', 'pipe'] });
+    const child = spawn('sh', ['-c', CMD], { stdio: ['pipe', 'pipe', 'pipe'], env });
     let out = '', err = '';
     const timer = setTimeout(() => { child.kill('SIGKILL'); reject(new Error('agent timeout')); }, timeoutMs);
     child.stdout.on('data', (d) => { out += d; });
@@ -239,7 +257,7 @@ async function runActionAgent(a, token, prompt) {
   const timer = setInterval(beat, 30_000);
   timer.unref?.();
   try {
-    return await runAgent(prompt);
+    return await runAgent(prompt, undefined, agentEnv(a.work_id ? { ORBIT_WORK_SESSION: a.work_id } : {}));
   } finally {
     stopped = true;
     clearInterval(timer);

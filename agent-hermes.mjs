@@ -33,6 +33,24 @@ function resolveBin() {
   return 'hermes';
 }
 
+// Hermes has no single configured workspace; ordinary sessions run in $HOME
+// unless the caller changed directory. Run the Orbit turn from the same place so
+// the agent's files, AGENTS.md and session history are the same ones it sees
+// outside Orbit. ORBIT_HERMES_WORKSPACE overrides.
+function expandPath(value) {
+  let out = String(value || '').trim();
+  if (!out) return '';
+  out = out.replace(/\$\{([A-Za-z_][A-Za-z0-9_]*)\}/g, (m, name) => process.env[name] ?? m);
+  if (/\$\{[A-Za-z_][A-Za-z0-9_]*\}/.test(out)) return '';
+  if (out === '~') return HOME;
+  if (out.startsWith('~/')) out = join(HOME, out.slice(2));
+  return out;
+}
+
+function resolveWorkspace() {
+  return expandPath(process.env.ORBIT_HERMES_WORKSPACE) || HOME;
+}
+
 // Minimal KEY=VALUE reader for the agent's own .env. Only fills gaps: anything
 // already in the environment (a real shell, the service's EnvironmentFile) wins.
 function loadAgentEnv() {
@@ -64,7 +82,13 @@ process.stdin.setEncoding('utf8');
 process.stdin.on('data', (d) => { prompt += d; });
 process.stdin.on('end', () => {
   const envFile = loadAgentEnv();
-  const args = ['-z', prompt, '--cli'];
+  const args = [];
+  // Run in the same directory ordinary Hermes sessions use, so the agent's files
+  // and CWD-loaded rules are the ones it already knows. Without this the turn
+  // runs in the bridge's working directory.
+  const workspace = resolveWorkspace();
+  if (workspace && existsSync(workspace)) args.push('--in', workspace);
+  args.push('-z', prompt, '--cli');
   if (process.env.ORBIT_HERMES_MODEL) args.push('-m', process.env.ORBIT_HERMES_MODEL);
   if (process.env.ORBIT_HERMES_PROVIDER) args.push('--provider', process.env.ORBIT_HERMES_PROVIDER);
 

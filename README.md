@@ -69,6 +69,26 @@ export ORBIT_HERMES_PROFILE='work'
 `agent-hermes.mjs` invokes `hermes -z "<prompt>" --cli` and reuses the provider config
 already on the machine.
 
+### Continuity: run in the agent's own workspace
+
+An Orbit turn must run as the same agent the person works with outside Orbit, so the
+adapters resolve the runtime's own workspace and run the turn there:
+
+| Runtime | Workspace | Invocation |
+| --- | --- | --- |
+| OpenClaw | `ORBIT_OPENCLAW_WORKSPACE`, else `agents.entries[<agent>].workspace` / `agents.defaults.workspace` from `openclaw.json`, else `~/.openclaw/workspace` | `openclaw agent exec ... --cwd <workspace>` |
+| Hermes | `ORBIT_HERMES_WORKSPACE`, else `$HOME` | `hermes --in <workspace> -z ...` |
+
+Without this the turn runs in the bridge's working directory, and a request like
+"turn the plan we worked on into an artifact" searches the wrong tree and reports the
+material missing even though the agent has it.
+
+The bridge also exports `ORBIT_URL` (the Orbit origin) and `ORBIT_TOKEN` (the runner
+key) to the agent process, so the `orbit` CLI used by the skill reaches the workspace
+the task belongs to instead of whatever `~/.config/orbit/config.json` was last logged
+into. A work turn additionally gets `ORBIT_WORK_SESSION`, so `orbit artifact revise`
+lands on the right session.
+
 If your runtime has no one-shot prompt command, wrap it in a small script that reads stdin and writes stdout — that is the entire contract.
 
 ## Run

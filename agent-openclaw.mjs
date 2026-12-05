@@ -5,7 +5,7 @@
 // OpenClaw prints an envelope with `final`; the bridge reads `reply`.
 // On failure this exits non-zero so the bridge surfaces the real error text.
 import { spawn } from 'node:child_process';
-import { existsSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir, homedir } from 'node:os';
 import { join } from 'node:path';
 import { agentPayload, saveRawOutput } from './agent-payload.mjs';
@@ -26,6 +26,38 @@ function resolveBin() {
   return 'openclaw';
 }
 
+// `openclaw agent exec` runs in the *current directory* unless told otherwise.
+// The bridge's cwd (systemd WorkingDirectory, or wherever `node bridge.mjs` was
+// started) is not the agent's workspace, so a request like "turn the plan we
+// worked on into an artifact" searches the wrong tree and correctly reports the
+// material missing. Resolve the same workspace the agent uses in ordinary
+// sessions and pass it explicitly.
+function expandPath(value) {
+  let out = String(value || '').trim();
+  if (!out) return '';
+  out = out.replace(/\$\{([A-Za-z_][A-Za-z0-9_]*)\}/g, (m, name) => process.env[name] ?? m);
+  // An unresolved config variable cannot be a workspace. Treat it as absent so
+  // the install's default applies instead of a literal "${VAR}" directory.
+  if (/\$\{[A-Za-z_][A-Za-z0-9_]*\}/.test(out)) return '';
+  if (out === '~') return HOME;
+  if (out.startsWith('~/')) out = join(HOME, out.slice(2));
+  return out;
+}
+
+function resolveWorkspace() {
+  const override = expandPath(process.env.ORBIT_OPENCLAW_WORKSPACE);
+  if (override) return override;
+  let config = null;
+  try {
+    config = JSON.parse(readFileSync(process.env.ORBIT_OPENCLAW_CONFIG || join(HOME, '.openclaw', 'openclaw.json'), 'utf8'));
+  } catch { config = null; }
+  const agentId = String(process.env.ORBIT_OPENCLAW_AGENT || '').trim() || 'main';
+  const agents = config?.agents || {};
+  const configured = agents.entries?.[agentId]?.workspace || agents.defaults?.workspace;
+  const expanded = configured ? expandPath(configured) : '';
+  return expanded || join(HOME, '.openclaw', 'workspace');
+}
+
 let prompt = '';
 process.stdin.setEncoding('utf8');
 process.stdin.on('data', (d) => { prompt += d; });
@@ -36,6 +68,11 @@ process.stdin.on('end', () => {
 
   const bin = resolveBin();
   const args = ['agent', 'exec', '--json', '--message-file', file];
+  // Run in the agent's own workspace, not the bridge's cwd. `agent exec` treats
+  // --cwd as "both the agent workspace and tool working directory", so this is
+  // what makes the agent's own files and prior work reachable.
+  const workspace = resolveWorkspace();
+  if (workspace && existsSync(workspace)) args.push('--cwd', workspace);
   if (process.env.ORBIT_OPENCLAW_MODEL) args.push('--model', process.env.ORBIT_OPENCLAW_MODEL);
   // A clean-room or test run can isolate OpenClaw's own SQLite state from the live agent
   // database. Without this, two bridge runs (or a bridge plus the user's gateway) contend
