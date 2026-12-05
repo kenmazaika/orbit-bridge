@@ -16,18 +16,7 @@ import { fileURLToPath } from 'node:url';
 import { discoverWorkflows } from './scripts/orbit-workflow-catalog.mjs';
 import { agentPayload, redactSecrets, saveRawOutput } from './agent-payload.mjs';
 
-/**
- * ORBIT_BASE is the Orbit *origin*: that is what the README and the setup instruction
- * Orbit generates both write. The API lives under /api/v1, so normalize here. An env
- * file that already names the API root keeps working — an existing install must not
- * have to be re-paired to pick up a fix.
- */
-export function apiRoot(base) {
-  const raw = String(base || '').replace(/\/+$/, '');
-  if (!raw) return '';
-  return /\/api\/v1$/.test(raw) ? raw : `${raw}/api/v1`;
-}
-const BASE = apiRoot(process.env.ORBIT_BASE);
+const BASE = (process.env.ORBIT_BASE || '').replace(/\/$/, '');
 const TOKEN = process.env.ORBIT_ARTIFACT_BRIDGE_TOKEN || process.env.ORBIT_TOKEN || '';
 const CMD = process.env.ORBIT_AGENT_CMD || '';
 const WORKER = process.env.ORBIT_BRIDGE_WORKER || 'orbit-bridge';
@@ -102,7 +91,7 @@ async function call(path, method = 'GET', body) {
   if (!/json/i.test(type)) {
     const where = res.url && !res.url.startsWith(BASE + path) ? ` (redirected to ${res.url.replace(/\?.*$/, '')})` : '';
     throw new Error(`${method} ${path} -> ${res.status} ${type || 'no content-type'}${where}: expected JSON. ` +
-      `Check ORBIT_BASE (it should be the Orbit origin, e.g. https://orbit.example.com; the /api/v1 prefix is added automatically).`);
+      `Check ORBIT_BASE (it must be the API root, e.g. https://orbit.example.com/api/v1).`);
   }
   let data = {};
   try { data = JSON.parse(text || '{}'); } catch { data = { raw: text.slice(0, 300) }; }
