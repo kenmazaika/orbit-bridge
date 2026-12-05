@@ -50,18 +50,23 @@ async function sharedWorker() {
   };
 }
 
-function check(base) {
-  return run(process.execPath, [BRIDGE, '--check'], {
-    env: {
-      PATH: process.env.PATH,
-      HOME: process.env.HOME,
-      XDG_CACHE_HOME: mkdtempSync(join(tmpdir(), 'orbit-base-url-')),
-      ORBIT_BASE: base,
-      ORBIT_ARTIFACT_BRIDGE_TOKEN: 'test-token',
-      ORBIT_AGENT_CMD: `${process.execPath} -e "process.stdout.write(JSON.stringify({reply:'ready'}))"`,
-    },
-    timeout: 60_000,
-  });
+async function check(base) {
+  try {
+    const { stdout } = await run(process.execPath, [BRIDGE, '--check'], {
+      env: {
+        PATH: process.env.PATH,
+        HOME: process.env.HOME,
+        XDG_CACHE_HOME: mkdtempSync(join(tmpdir(), 'orbit-base-url-')),
+        ORBIT_BASE: base,
+        ORBIT_ARTIFACT_BRIDGE_TOKEN: 'test-token',
+        ORBIT_AGENT_CMD: `${process.execPath} -e "process.stdout.write(JSON.stringify({reply:'ready'}))"`,
+      },
+      timeout: 60_000,
+    });
+    return { code: 0, stdout };
+  } catch (e) {
+    return { code: e.code ?? 1, stdout: e.stdout || '' };
+  }
 }
 
 function jsonFrom(stdout) {
@@ -73,8 +78,9 @@ function jsonFrom(stdout) {
 test('the documented site root reaches a worker that only answers under /api/v1', async () => {
   const worker = await sharedWorker();
   try {
-    const { stdout } = await check(worker.origin);
+    const { code, stdout } = await check(worker.origin);
     const result = jsonFrom(stdout);
+    assert.equal(code, 0);
     assert.equal(result.ok, true);
     assert.equal(result.checks.orbit_api.ok, true);
     assert.ok(worker.seen.includes('GET /api/v1/agent/actions'), `requests: ${worker.seen.join(', ')}`);
@@ -87,11 +93,32 @@ test('the documented site root reaches a worker that only answers under /api/v1'
 test('an existing env file that already names the API root keeps working', async () => {
   const worker = await sharedWorker();
   try {
-    const { stdout } = await check(`${worker.origin}/api/v1`);
+    const { code, stdout } = await check(`${worker.origin}/api/v1`);
     const result = jsonFrom(stdout);
+    assert.equal(code, 0);
     assert.equal(result.ok, true);
     assert.ok(worker.seen.includes('GET /api/v1/agent/actions'), `requests: ${worker.seen.join(', ')}`);
   } finally {
     await worker.close();
+  }
+});
+
+test('the non-JSON failure names the origin form to check', async () => {
+  // A deployment behind a sign-in page answers everything with HTML. The message a
+  // person is told to act on must name the documented value, not the old API root.
+  const server = createServer((req, res) => {
+    res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
+    res.end('<!doctype html><title>This space is private.</title>');
+  });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  try {
+    const { code, stdout } = await check(`http://127.0.0.1:${server.address().port}`);
+    const result = jsonFrom(stdout);
+    assert.equal(code, 1);
+    assert.equal(result.checks.orbit_api.ok, false);
+    assert.match(result.checks.orbit_api.error, /it should be the Orbit origin/);
+    assert.doesNotMatch(result.checks.orbit_api.error, /must be the API root/);
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
   }
 });
