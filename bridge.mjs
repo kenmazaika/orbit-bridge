@@ -458,8 +458,9 @@ async function writeSelfCheck(result) {
 // service unit exists". The installer records what it actually verified:
 //   - supervisor: systemd-user | systemd-system | launchd | none
 //   - linger (user units only): whether logind will keep the user manager after logout
-//   - reboot_verified: 1 only after a real boot start has been observed. The installer
-//     writes 0 and never claims otherwise.
+//   - reboot_verified: 1 only after a real boot start has been observed. The bridge
+//     records the boot identity it ran under, so the next start can compare; the
+//     installer's stored 0 is never upgraded without that observation.
 let lastSelfCheck = null;
 
 function truthyEnv(name) {
@@ -469,7 +470,79 @@ function truthyEnv(name) {
   return null;
 }
 
-function installInfo() {
+// ------------------------------------------------------------ boot evidence ---
+// `reboot_verified` means this install was observed to come back after a machine
+// boot. It is not inferred from a unit file existing, from the unit being enabled,
+// or from lingering being configured — those are installation facts, not survival
+// observations.
+//
+// The bridge records the boot identity it is running under, and compares it on the
+// next start. A different identity proves the machine booted between two runs of
+// this bridge and the service is running again. Per platform:
+//   linux  -> /proc/sys/kernel/random/boot_id, regenerated on every boot
+//   darwin -> `sysctl -n kern.boottime`, the boot instant, stable until the next boot
+// Anything else returns null: "not observed" is honest, a guess is not.
+//
+// The first run of this code has no previous identity, so it reports not-verified.
+// The next boot is then observed on its own. A reboot that happened before the
+// bridge recorded an identity cannot be verified retroactively and is not claimed.
+// Keep this in sync with the hosted bridge (orbit-cloud/bin/orbit-bridge.mjs).
+const BOOT_STATE_ENV = 'ORBIT_BRIDGE_BOOT_STATE';
+
+export function bootIdentity({ platform = process.platform } = {}) {
+  try {
+    if (platform === 'linux') {
+      const id = readFileSync('/proc/sys/kernel/random/boot_id', 'utf8').trim();
+      return id ? `linux:${id}` : null;
+    }
+    if (platform === 'darwin') {
+      const out = execFileSync('sysctl', ['-n', 'kern.boottime'], { encoding: 'utf8', timeout: 3000 });
+      const sec = /\bsec\s*=\s*(\d+)/.exec(out);
+      return sec ? `darwin:${sec[1]}` : null;
+    }
+  } catch { /* unreadable: no evidence, not a failure */ }
+  return null;
+}
+
+function bootStatePath() {
+  if (process.env[BOOT_STATE_ENV]) return process.env[BOOT_STATE_ENV];
+  const dir = join(process.env.XDG_STATE_HOME || join(homedir(), '.local', 'state'), 'orbit-bridge');
+  return join(dir, 'boot.json');
+}
+
+/**
+ * Compare this start's boot identity with the last one the bridge recorded.
+ * Returns `reboot_verified: true` only when a boot boundary was actually crossed
+ * (or an earlier start already observed one), `false` when this is the same boot,
+ * and `null` when the platform cannot answer at all.
+ */
+export function observeBootStart({
+  identity = bootIdentity(), statePath = bootStatePath(), now = Date.now(),
+} = {}) {
+  let previous = null;
+  try { previous = JSON.parse(readFileSync(statePath, 'utf8')); } catch { /* first run */ }
+  const previousId = typeof previous?.boot_id === 'string' ? previous.boot_id : null;
+  const crossed = Boolean(identity && previousId && identity !== previousId);
+  const observedBefore = previous?.reboot_verified === true;
+  const bootId = identity || previousId || null;
+  const evidence = crossed ? 'boot_id_changed' : observedBefore ? 'observed_previously' : null;
+  try {
+    mkdirSync(dirname(statePath), { recursive: true });
+    writeFileSync(statePath, JSON.stringify({
+      boot_id: bootId,
+      first_seen_at: observedBefore && previous?.first_seen_at ? previous.first_seen_at : new Date(now).toISOString(),
+      reboot_verified: crossed || observedBefore,
+      evidence,
+      observed_at: crossed ? new Date(now).toISOString() : (previous?.observed_at ?? null),
+    }, null, 2) + '\n', { mode: 0o600 });
+  } catch { /* an unwritable state file must not take readiness down */ }
+  return {
+    reboot_verified: crossed || observedBefore ? true : (bootId ? false : null),
+    evidence, boot_id: bootId, previous_boot_id: previousId,
+  };
+}
+
+export function installInfo() {
   const declared = String(process.env.ORBIT_BRIDGE_INSTALL || '').trim();
   const supervisorDeclared = String(process.env.ORBIT_BRIDGE_SUPERVISOR || '').trim();
   const underSystemd = Boolean(process.env.INVOCATION_ID || process.env.JOURNAL_STREAM);
@@ -479,11 +552,23 @@ function installInfo() {
     : (underSystemd || underLaunchd ? 'service' : 'manual');
   const supervisor = supervisorDeclared
     || (underSystemd ? 'systemd' : underLaunchd ? 'launchd' : 'none');
+  // Only a supervised service can be reboot-durable, so only there is a boot boundary
+  // evidence about this installation. A manual process has no unit to come back.
+  const observed = install === 'service' ? observeBootStart() : null;
+  const declaredBoot = truthyEnv('ORBIT_BRIDGE_REBOOT_VERIFIED');
+  // An observation beats the installer's legacy `=0`; an explicit `=1` is still
+  // accepted only as a manual assertion, never inferred from the installation.
+  const rebootVerified = observed?.reboot_verified === true
+    ? true
+    : declaredBoot === true
+      ? true
+      : observed ? observed.reboot_verified : false;
   return {
     install,
     supervisor,
     linger: truthyEnv('ORBIT_BRIDGE_LINGER'),
-    reboot_verified: truthyEnv('ORBIT_BRIDGE_REBOOT_VERIFIED'),
+    reboot_verified: rebootVerified,
+    boot_evidence: observed?.evidence || null,
   };
 }
 
@@ -511,7 +596,7 @@ async function reportReadiness(result) {
     if (body.workflows !== null) claims.push(`${body.workflows} workflow${body.workflows === 1 ? '' : 's'}`);
     console.log(`readiness: reported ${body.checks.orbit_api.ok && body.checks.agent_reply.ok ? 'ok' : 'not ok'} ` +
       `(${claims.join(', ')}; install=${info.install}${info.supervisor !== 'none' ? `/${info.supervisor}` : ''})` +
-      `${saved?.state ? ` -> ${saved.state}` : ''}`);
+      `${saved?.state ? ` -> ${saved.state}` : ''}${info.reboot_verified ? ' [reboot observed]' : ''}`);
     return true;
   } catch (e) {
     // A readiness POST must never take the poller down; the next recheck retries it.
@@ -1101,6 +1186,10 @@ async function processAction(a) {
 async function main() {
   console.log(`orbit-bridge ${VERSION}${COMMIT ? ` (${COMMIT.slice(0, 12)})` : ''} ${WORKER} -> ${BASE}`);
   writeStatus({ state: 'starting' });
+  // Record the boot identity before any work is claimed. The next start compares
+  // against this file, so a restart across a reboot is observed rather than guessed.
+  const boot = observeBootStart();
+  if (boot.reboot_verified) console.log(`orbit-bridge: boot start observed (${boot.evidence})`);
   // Run in the service's own environment, before any work is claimed, so a
   // broken spawn surfaces at setup instead of mid-conversation.
   const check = await selfCheck().catch((e) => ({ ok: false, checks: { selfcheck: { ok: false, error: e.message } }, at: new Date().toISOString() }));
@@ -1163,7 +1252,7 @@ export {
   workPrompt, workTranscript, workAction, workSessionBlock, workState, workArtifactId,
   // Test seams for the readiness report and the parser boundary. Importing this module
   // does not start a poller (RUN_MAIN is false), so these are safe to exercise directly.
-  selfCheck, reportReadiness, refreshReadiness, installInfo, syncWorkflowCatalog,
+  selfCheck, reportReadiness, refreshReadiness, syncWorkflowCatalog,
 };
 export function workflowCountForTest() { return workflowCount; }
 
