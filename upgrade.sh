@@ -253,7 +253,8 @@ json_epoch() {
     const fs = require("fs");
     try {
       const j = JSON.parse(fs.readFileSync(process.argv[1], "utf8"));
-      const t = Date.parse(String(j[process.argv[2]] || ""));
+      const v = process.argv[2].split(".").reduce((o, k) => (o == null ? o : o[k]), j);
+      const t = Date.parse(String(v || ""));
       if (Number.isFinite(t)) process.stdout.write(String(Math.floor(t / 1000)));
     } catch {}
   ' "$1" "$2"
@@ -548,6 +549,12 @@ step "Verifying the running build"
 POST_PID="$("${SYSTEMCTL[@]}" show -p MainPID --value "$SERVICE" 2>/dev/null || true)"
 POST_ACTIVE="$("${SYSTEMCTL[@]}" is-active "$SERVICE" 2>/dev/null || true)"
 POST_ENABLED="$("${SYSTEMCTL[@]}" is-enabled "$SERVICE" 2>/dev/null || true)"
+# The old process writes "stopping" on SIGTERM, which can recreate status.json after
+# the pre-restart cleanup. A build that predates status reporting leaves it behind;
+# remove any record that does not belong to the process that is now running.
+if [ -f "$STATUS" ] && [ "$(json_get "$STATUS" pid)" != "$POST_PID" ]; then
+  rm -f "$STATUS"
+fi
 POST_UNIT="$("${SYSTEMCTL[@]}" show -p FragmentPath --value "$SERVICE" 2>/dev/null || true)"
 if [ -n "$POST_UNIT" ]; then
   [ "$(realpath "$POST_UNIT" 2>/dev/null || echo "$POST_UNIT")" = "$(realpath "$UNIT_FILE" 2>/dev/null || echo "$UNIT_FILE")" ] \
