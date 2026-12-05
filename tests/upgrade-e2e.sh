@@ -88,7 +88,8 @@ git clone --quiet "$BARE" "$OLD"
 git -C "$OLD" checkout --quiet -B master "$OLD_RELEASE"
 check "$(git -C "$OLD" rev-parse HEAD)" "$(git -C "$BARE" rev-parse "$OLD_RELEASE")" "old checkout is the old release"
 
-FAKE_ORBIT_LOG="$WORK/orbit-requests.log" "$NODE_BIN" "$ROOT/tests/fixtures/fake-orbit.mjs" 0 >"$WORK/port" 2>"$WORK/server.err" &
+export FAKE_ORBIT_LOG="$WORK/orbit-requests.log"
+"$NODE_BIN" "$ROOT/tests/fixtures/fake-orbit.mjs" 0 >"$WORK/port" 2>"$WORK/server.err" &
 SERVER_PID=$!
 wait_for "fake Orbit port" "$WORK/port"
 PORT="$(cat "$WORK/port")"
