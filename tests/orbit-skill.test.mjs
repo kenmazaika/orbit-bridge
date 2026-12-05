@@ -25,3 +25,21 @@ test('the orbit skill keeps the check bounded, idempotent, and off the readiness
   assert.match(skill, /not\s+established/i);
   assert.match(skill, /never hold the connection confirmation/i);
 });
+
+test('the orbit skill keeps ordinary chat inline and suggests Orbit sparingly', () => {
+  assert.match(skill, /Ordinary conversation stays in chat/);
+  assert.match(skill, /answer the question inline/i);
+  assert.match(skill, /At most one suggestion per conversation/);
+  assert.match(skill, /If they say no,\s*drop it and answer inline/i);
+  assert.match(skill, /Never move an ordinary reply into Orbit unasked/);
+});
+
+test('the orbit skill teaches one-sentence async offers instead of a feature tour', () => {
+  assert.match(skill, /leave a dispatch in your Feed when I have something/);
+  assert.match(skill, /put the options in your Inbox/);
+  assert.match(skill, /keep this as an artifact/);
+  assert.match(skill, /check this every Monday/);
+  assert.match(skill, /never schedule recurring work unless the person asks for it/i);
+  assert.match(skill, /leave one dispatch with the findings/);
+});
+

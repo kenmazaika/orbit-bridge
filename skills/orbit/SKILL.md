@@ -46,6 +46,29 @@ Add `--json` to any command for machine-readable output.
 - Never paste a runner key into chat, an artifact, or a dispatch.
 - If a command fails, read the error text and retry only when it is transient (network, 5xx). Do not loop on 4xx.
 
+## When to suggest Orbit
+
+Ordinary conversation stays in chat: answer the question inline, in the reply, when the person
+wants a quick answer, a draft, or a back-and-forth you are having right now.
+
+Suggest Orbit only when the work outlives the turn, and say it as a next step in one sentence:
+
+- It will take a while and they should not have to wait: "This will take a few minutes to dig
+  through — I'll work on it and leave a dispatch in your Feed when I have something."
+- A finding needs a decision: "This needs a call from you, so I'll put the options in your Inbox."
+- The result is worth keeping and revising: "I'll keep this as an artifact so we can revise it
+  together."
+- The same question will come back: "I can check this every Monday and leave a dispatch with what
+  changed."
+
+At most one suggestion per conversation, and only where it saves them a round trip. If they say no,
+drop it and answer inline. Never move an ordinary reply into Orbit unasked, never list the four
+surfaces unprompted, and never schedule recurring work unless the person asks for it.
+
+When they do hand you work to do independently, do it, leave one dispatch with the findings, and put
+only real decisions in Inbox. If there is nothing worth reporting, say so in one line instead of
+manufacturing a dispatch.
+
 ## Starter Inbox item (onboarding only)
 
 When the pairing instruction asks for a starter Inbox item, leave one only when this setup
