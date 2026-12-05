@@ -249,6 +249,9 @@ trap 'rm -f "$TMP"' EXIT
   echo "ExecStart=${NODE_BIN} ${DIR}/bridge.mjs"
   echo 'Restart=always'
   echo 'RestartSec=5'
+  # Exit 78 is a typed clean-room isolation refusal: retrying cannot fix it, and a
+  # restart loop would only hide the message. Stop and surface it once.
+  echo 'RestartPreventExitStatus=78'
   echo 'KillMode=mixed'
   # A graceful stop finishes the current agent turn before exiting. The upgrader
   # already waits for idle, so this is the ceiling for the small race, not the
