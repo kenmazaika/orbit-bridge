@@ -364,6 +364,9 @@ wait_for_idle() {
       WAIT_PRINTED=1
     fi
     if [ "$(date +%s)" -ge "$deadline" ]; then
+      if [ "$phase" = "restarting" ]; then
+        die 3 "an agent turn (${action_kind:-action} ${action_id:-?}) is still running after ${WAIT_SECONDS}s. The checkout is at ${NEW_SHA:0:12} but the service was not restarted; the old code is still running. Re-run when the action finishes."
+      fi
       die 3 "an agent turn (${action_kind:-action} ${action_id:-?}) is still running after ${WAIT_SECONDS}s. Nothing was changed and the service was not restarted. Re-run when it finishes."
     fi
     sleep 2
@@ -560,9 +563,9 @@ step "Verifying the running build"
 POST_PID="$("${SYSTEMCTL[@]}" show -p MainPID --value "$SERVICE" 2>/dev/null || true)"
 POST_ACTIVE="$("${SYSTEMCTL[@]}" is-active "$SERVICE" 2>/dev/null || true)"
 POST_ENABLED="$("${SYSTEMCTL[@]}" is-enabled "$SERVICE" 2>/dev/null || true)"
-# The old process writes "stopping" on SIGTERM, which can recreate status.json after
-# the pre-restart cleanup. A build that predates status reporting leaves it behind;
-# remove any record that does not belong to the process that is now running.
+# The process being stopped writes "stopping" on SIGTERM, which can recreate
+# status.json after the pre-restart cleanup. A build that predates status reporting
+# leaves it behind; remove any record that does not belong to the process now running.
 if [ -f "$STATUS" ] && [ "$(json_get "$STATUS" pid)" != "$POST_PID" ]; then
   rm -f "$STATUS"
 fi
@@ -702,4 +705,8 @@ else
 fi
 say "Credentials, workspace configuration, agent selection and service mode were left as they were."
 say "One $MODE unit, one process, running the verified build."
-say "Rollback target recorded at $STATE (./upgrade.sh --rollback)."
+if [ "$ROLLBACK" = "1" ]; then
+  say "The checkout is back at $(printf '%.12s' "$NEW_SHA"). upgrade.sh may not exist at that older release; fetch it again to upgrade forward."
+else
+  say "Rollback target recorded at $STATE (./upgrade.sh --rollback)."
+fi
