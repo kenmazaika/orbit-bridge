@@ -1,7 +1,7 @@
 ---
 name: quick-wins
 description: One high-leverage, low-attention decision per day, or none.
-version: 1.0.0
+version: 1.0.1
 author: Orbit
 license: MIT
 metadata:
@@ -9,7 +9,7 @@ metadata:
     tags: [workflow, proactive, inbox, delegation, quick-wins]
     workflow_id: wfdef_quick-wins
   orbit:
-    version: 1.0.0
+    version: 1.0.1
     workflow: explore
     label: Quick Wins
     result: other
@@ -52,7 +52,7 @@ anyone.
 | Destination | `inbox` | One decision card with one human action. |
 | Schedule | Daily, 08:00 user-local | At most one new card per **calendar day**, however many runs fire. |
 | Volume | ≤1 card/day; zero valid | A quota of one is not a target of one. |
-| Gate | Weighted ≥80, impact ≥4, attention ≤2, confidence ≥3, risk acceptable | Hard floors; a high total cannot rescue a floor failure. |
+| Gate | Weighted ≥80, impact ≥4, attention ≤2 from the recorded checklist, confidence ≥3, risk acceptable | Hard floors; a high total cannot rescue a floor failure. |
 | State | `.orbit/workflows/quick-wins/` | Send ledger, seen proposals, runs, dedupe state. |
 | Runtime | Hermes or OpenClaw | The guard is a portable script; the destination is an adapter. |
 
@@ -139,14 +139,26 @@ narrows what may be carded; it never widens authorization.
 
 ### 4. Score
 
-Use `references/rubric.md`. Weighted score across strategic alignment (20), potential impact (25), human
-attention (20, inverted), agent autonomy (15), confidence (10), feasibility (5), risk (5), timeliness (5),
-normalised to 100.
+Before scoring, record the three attention questions for each candidate in `02-attention.json` and run the
+deterministic floor:
+
+```bash
+python3 scripts/attention_floor.py --record runs/<date>/02-attention.json
+```
+
+The script returns the attention value (1 or 2 pass; 3 fails) and a stable fingerprint. Do not score
+attention by judgment: the value is a lookup from `references/attention-floor.md`, and the same record must
+produce the same verdict on every run. A record that contradicts itself — an `approval` with no Q3 answer,
+or a failing candidate that carries one — exits `2` and stops the run.
+
+Then use `references/rubric.md`. Weighted score across strategic alignment (20), potential impact (25), human
+attention (20, inverted, from the recorded checklist), agent autonomy (15), confidence (10), feasibility
+(5), risk (5), timeliness (5), normalised to 100.
 
 Hard floors:
 
 - **impact ≥4** — below this it is busywork, however cheap;
-- **human attention ≤2** — 3 or worse means the human is doing the work;
+- **human attention ≤2** — from the recorded checklist; 3 means the human is doing the work;
 - **confidence ≥3** — unverified opportunities must be investigated further, not recommended;
 - **risk acceptable** — no irreversible or external action bundled into a "quick win".
 
@@ -227,7 +239,8 @@ Rules:
 - Never put the rubric, the candidate list, or raw research in the card.
 - Evidence lives in `details.why` and `details.links` — one line each, not a report.
 - Say what the human must do in one sentence. If it is more than one approval or one answer, the
-  opportunity fails the attention floor and should not be sent.
+  opportunity fails the attention floor and should not be sent. That sentence is the evidence Q2 is
+  answered from.
 - If the card asks for approval to execute work the agent can do, say so plainly. Do not disguise a config
   edit as an unavoidable human decision.
 
@@ -299,6 +312,7 @@ A single disposition is an anecdote, not a rule. Do not overfit the next card to
     ├── 00-context.md
     ├── 00-candidates.md
     ├── 00-held.md | 00-none.md
+    ├── 02-attention.json         # the three recorded questions, one per candidate
     └── 01-verdict.md
 ```
 
@@ -315,7 +329,7 @@ A single disposition is an anecdote, not a rule. Do not overfit the next card to
 
 ## Versioning and installation
 
-- Package version: `1.0.0`. Workflow id: `wfdef_quick-wins` (legacy alias `orbit.workflow.quick-wins`).
+- Package version: `1.0.1`. Workflow id: `wfdef_quick-wins` (legacy alias `orbit.workflow.quick-wins`).
 - `workflow.json` carries the stable id, version, schedule, destination, and deterministic component.
 - Installation, schedule idempotency, and distribution belong to the packaging workflow. This skill never
   writes a scheduler entry itself.
@@ -334,7 +348,10 @@ A single disposition is an anecdote, not a rule. Do not overfit the next card to
 
 - `references/context-discovery.md` — source ladder and tier behaviour.
 - `references/rubric.md` — the weighted gate, floors, and anti-patterns.
+- `references/attention-floor.md` — the three recorded questions and the deterministic attention value.
 - `references/dedupe-and-cap.md` — the send ledger, per-day cap, retry protocol, and aging rules.
 - `references/examples.md` — representative card, abstention, and held record.
 - `scripts/quickwins_guard.py` — the deterministic cap and retry guard.
+- `scripts/attention_floor.py` — the deterministic attention floor.
 - `tests/test_quickwins_guard.py` — the guard's regression suite.
+- `tests/test_attention_floor.py` — the floor's decision tree and repeat-run determinism.

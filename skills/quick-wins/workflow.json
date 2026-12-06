@@ -1,7 +1,7 @@
 {
   "schema_version": 2,
   "skill_name": "quick-wins",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "At most one decision card per calendar day for an opportunity with high impact relative to the human attention it needs.",
   "runtimes": [
     "hermes",
@@ -22,11 +22,13 @@
   },
   "state_dir": ".orbit/workflows/quick-wins",
   "deterministic_components": [
-    "scripts/quickwins_guard.py"
+    "scripts/quickwins_guard.py",
+    "scripts/attention_floor.py"
   ],
   "context_discovery": "references/context-discovery.md",
   "rubric": "references/rubric.md",
   "dedupe_and_cap": "references/dedupe-and-cap.md",
+  "attention_floor": "references/attention-floor.md",
   "feedback_contract": "SKILL.md#feedback-and-learning",
   "abstention_contract": "SKILL.md#abstention-contract",
   "config_optional": [

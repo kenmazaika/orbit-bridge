@@ -21,7 +21,8 @@ import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
   openclawAdapter, hermesAdapter, findSkill, skillContentHash, installSkillIfMissing,
-  classifyRun, reconcile, cronForDesired,
+  classifyRun, reconcile, cronForDesired, scanForConflicts, cadenceMatch, parseCron,
+  resolveConflictDecision, describeCron, conflictObservation,
 } from '../lib/native-schedule.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -567,4 +568,249 @@ test('the adapter never shells out to the system crontab', async () => {
     assert.equal(args[0], 'cron', 'every native call goes through the runtime cron surface');
     assert.ok(!args.includes('crontab'), 'the operator crontab is never touched');
   }
+});
+
+// ------------------------------------------- pre-existing (non-Orbit) loops ---
+//
+// D5: duplicate prevention used to be marker-scoped, so a loop the person
+// already ran by hand was invisible and a second loop was installed on the same
+// cadence without asking. These tests pin the scan, the decision gate, and both
+// outcomes. Nothing here may edit or delete an unmarked job.
+
+function seedHermesPersonal(sb, job = {}) {
+  const file = join(sb.hermesHome, 'cron', 'jobs.json');
+  mkdirSync(join(sb.hermesHome, 'cron'), { recursive: true });
+  const seeded = {
+    id: 'hjob_personal_1',
+    name: 'Thursday client follow-ups',
+    prompt: 'Check the shared inbox for anything that needs a reply today.',
+    skills: [],
+    schedule: { kind: 'cron', expr: '0 9 * * *', display: '0 9 * * *' },
+    schedule_display: '0 9 * * *',
+    timezone: 'America/Los_Angeles',
+    enabled: true,
+    state: 'scheduled',
+    deliver: 'origin',
+    created_at: '2026-11-02T16:00:00.000Z',
+    next_run_at: '2026-12-07T17:00:00.000Z',
+    last_run_at: null,
+    last_status: null,
+    last_error: null,
+    last_delivery_error: null,
+    last_run_silent: null,
+    ...job,
+  };
+  writeFileSync(file, JSON.stringify({ jobs: [seeded] }, null, 2));
+  return seeded;
+}
+
+function hermesJobs(sb) {
+  return JSON.parse(readFileSync(join(sb.hermesHome, 'cron', 'jobs.json'), 'utf8')).jobs;
+}
+
+test('the scan sees a pre-existing non-Orbit loop on the same cadence', async () => {
+  const sb = sandbox();
+  seedHermesPersonal(sb);
+  const adapter = hermesAdapterFor(sb);
+  const scan = await adapter.scanConflicts(SPEC);
+  assert.equal(scan.runtimeKind, 'hermes');
+  assert.equal(scan.scanned, 1);
+  assert.equal(scan.needsDecision, true);
+  assert.equal(scan.conflicts.length, 1);
+  assert.equal(scan.conflicts[0].jobId, 'hjob_personal_1');
+  assert.equal(scan.conflicts[0].ownership, 'personal');
+  assert.deepEqual(scan.conflicts[0].classes, ['same_cadence']);
+  assert.match(scan.question, /Thursday client follow-ups/);
+  assert.match(scan.question, /Keep both \(default\) or replace/);
+  assert.equal(scan.defaultDecision, 'keep-both');
+});
+
+test('an unrelated job is not reported, and an Orbit job needs no decision', async () => {
+  const sb = sandbox();
+  const adapter = hermesAdapterFor(sb);
+  // 18:45 daily, unrelated topic.
+  seedHermesPersonal(sb, {
+    id: 'hjob_unrelated', name: 'Rotate the backup keys', prompt: 'Backups only.',
+    schedule: { kind: 'cron', expr: '45 18 * * *' }, schedule_display: '45 18 * * *',
+  });
+  // Another Orbit installation, same cadence — Orbit-owned, not the person's loop.
+  await adapter.ensure({ ...OTHER, installationId: 'wfinst_bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb', cron: '0 9 * * *' });
+  const scan = await adapter.scanConflicts(SPEC);
+  assert.equal(scan.needsDecision, false, 'only a non-Orbit job can block an install');
+  assert.equal(scan.conflicts.length, 0);
+  assert.equal(scan.informational.length, 1);
+  assert.equal(scan.informational[0].ownership, 'orbit');
+});
+
+test('install without a decision writes nothing at all', async () => {
+  const sb = sandbox();
+  seedHermesPersonal(sb);
+  const adapter = hermesAdapterFor(sb);
+  const before = readFileSync(join(sb.hermesHome, 'cron', 'jobs.json'), 'utf8');
+  const res = await adapter.ensure(SPEC);
+  assert.equal(res.created, false);
+  assert.equal(res.needsDecision, true);
+  assert.equal(res.defaultDecision, 'keep-both');
+  assert.equal(res.job, null);
+  assert.equal(readFileSync(join(sb.hermesHome, 'cron', 'jobs.json'), 'utf8'), before, 'no native write');
+  assert.equal(hermesJobs(sb).length, 1, 'no duplicate cron');
+  assert.equal(existsSync(join(sb.hermesHome, 'skills', 'quick-wins')), false, 'not even the skill is installed before the decision');
+});
+
+test('keep-both installs one Orbit job and leaves the personal job enabled', async () => {
+  const sb = sandbox();
+  seedHermesPersonal(sb);
+  const adapter = hermesAdapterFor(sb);
+  const res = await adapter.ensure({ ...SPEC, conflictDecision: 'keep-both' });
+  assert.equal(res.created, true);
+  assert.equal(res.decision, 'keep-both');
+  assert.equal(res.replaced.length, 0);
+  assert.equal(res.conflicts.length, 1);
+  const jobs = hermesJobs(sb);
+  assert.equal(jobs.length, 2, 'both loops, no duplicate of either');
+  assert.equal(jobs.filter((j) => j.prompt.includes('orbit-installation:')).length, 1);
+  const personal = jobs.find((j) => j.id === 'hjob_personal_1');
+  assert.equal(personal.enabled, true, 'the person\'s loop is untouched');
+  const orbit = jobs.find((j) => j.prompt.includes('orbit-installation:'));
+  assert.equal(orbit.schedule.expr, '0 9 * * *');
+  assert.equal(orbit.enabled, true);
+
+  // A retried install converges on the same two jobs.
+  await adapter.ensure({ ...SPEC, conflictDecision: 'keep-both' });
+  assert.equal(hermesJobs(sb).length, 2);
+});
+
+test('replace disables the personal job and never deletes it', async () => {
+  const sb = sandbox();
+  seedHermesPersonal(sb);
+  const adapter = hermesAdapterFor(sb);
+  const res = await adapter.ensure({ ...SPEC, conflictDecision: 'replace' });
+  assert.equal(res.created, true);
+  assert.equal(res.decision, 'replace');
+  assert.deepEqual(res.replaced.map((r) => [r.jobId, r.action]), [['hjob_personal_1', 'paused']]);
+  const jobs = hermesJobs(sb);
+  assert.equal(jobs.length, 2, 'the personal row still exists');
+  assert.equal(jobs.find((j) => j.id === 'hjob_personal_1').enabled, false, 'disabled, not deleted');
+  assert.equal(jobs.find((j) => j.prompt.includes('orbit-installation:')).enabled, true);
+
+  // Idempotent: the second replace neither adds a job nor fails.
+  const again = await adapter.ensure({ ...SPEC, conflictDecision: 'replace' });
+  assert.equal(again.replaced[0].action, 'already-disabled');
+  assert.equal(hermesJobs(sb).length, 2);
+
+  // And the person can restore their loop from the runtime itself.
+  execFileSync(process.execPath, [FAKE_HERMES, 'cron', 'resume', 'hjob_personal_1'], {
+    env: { ...sb.env, FAKE_HERMES_JOBS: join(sb.hermesHome, 'cron', 'jobs.json') },
+  });
+  assert.equal(hermesJobs(sb).find((j) => j.id === 'hjob_personal_1').enabled, true);
+});
+
+test('the documented default is keep-both, never replace', async () => {
+  const sb = sandbox();
+  seedHermesPersonal(sb);
+  const adapter = hermesAdapterFor(sb);
+  const res = await adapter.ensure({ ...SPEC, conflictDecision: 'default' });
+  assert.equal(res.created, true);
+  assert.equal(res.decision, 'keep-both');
+  assert.equal(hermesJobs(sb).find((j) => j.id === 'hjob_personal_1').enabled, true);
+  assert.equal(resolveConflictDecision('KEEP_BOTH'), 'keep-both');
+  assert.equal(resolveConflictDecision('replace'), 'replace');
+  assert.equal(resolveConflictDecision('nuke'), null);
+});
+
+test('a topic collision with a different cadence still asks', async () => {
+  const sb = sandbox();
+  // Weekly, 08:00 Monday — not the same time, but plainly the same subject.
+  seedHermesPersonal(sb, {
+    id: 'hjob_topic', name: 'Weekly quick wins review', prompt: 'Pick one small win for the site.',
+    schedule: { kind: 'cron', expr: '0 8 * * 1' }, schedule_display: '0 8 * * 1',
+  });
+  const adapter = hermesAdapterFor(sb);
+  const scan = await adapter.scanConflicts(SPEC);
+  assert.equal(scan.needsDecision, true);
+  assert.deepEqual(scan.conflicts[0].classes, ['same_topic']);
+});
+
+test('openclaw scans and gates the same way', async () => {
+  const sb = sandbox();
+  const personal = {
+    id: 'job_personal_1', name: 'Inbox triage', description: 'Personal, not Orbit.',
+    enabled: true, createdAtMs: Date.parse('2026-11-01T12:00:00Z'),
+    schedule: { kind: 'cron', expr: '0 9 * * *', tz: 'America/Los_Angeles' },
+    sessionTarget: 'isolated', payload: { kind: 'agentTurn', message: 'Triage the inbox.' },
+    declarationKey: null, nextRunAtMs: Date.parse('2026-12-07T17:00:00Z'), state: {},
+  };
+  writeFileSync(join(sb.ocState, 'jobs.json'), JSON.stringify([personal], null, 2));
+  const adapter = ocAdapter(sb);
+  const scan = await adapter.scanConflicts(SPEC);
+  assert.equal(scan.needsDecision, true);
+  const blocked = await adapter.ensure(SPEC);
+  assert.equal(blocked.needsDecision, true);
+  assert.equal(JSON.parse(readFileSync(join(sb.ocState, 'jobs.json'), 'utf8')).length, 1);
+
+  const kept = await adapter.ensure({ ...SPEC, conflictDecision: 'keep-both' });
+  assert.equal(kept.created, true);
+  const jobs = JSON.parse(readFileSync(join(sb.ocState, 'jobs.json'), 'utf8'));
+  assert.equal(jobs.length, 2);
+  assert.equal(jobs.find((j) => j.id === 'job_personal_1').enabled, true);
+
+  const replaced = await adapter.ensure({ ...SPEC, conflictDecision: 'replace' });
+  assert.equal(replaced.replaced[0].action, 'disabled');
+  const after = JSON.parse(readFileSync(join(sb.ocState, 'jobs.json'), 'utf8'));
+  assert.equal(after.length, 2, 'replace disables; it never deletes');
+  assert.equal(after.find((j) => j.id === 'job_personal_1').enabled, false);
+});
+
+test('cadence comparison is explicit about what it cannot compare', () => {
+  assert.equal(cadenceMatch({ cron: '0 9 * * *' }, { cron: '0 9 * * *' }).basis, 'identical');
+  // 10 minutes apart, same local clock: a collision within the 15-minute window.
+  assert.equal(cadenceMatch({ cron: '0 9 * * *' }, { cron: '10 9 * * *' }).match, true);
+  // 30 minutes apart is not the same cadence.
+  assert.equal(cadenceMatch({ cron: '0 9 * * *' }, { cron: '30 9 * * *' }).match, false);
+  // Weekly jobs on different days are different cadences.
+  assert.equal(cadenceMatch({ cron: '0 9 * * 1' }, { cron: '0 9 * * 4' }).match, false);
+  // A weekly job at the same clock time as a daily job does overlap on its day.
+  assert.equal(cadenceMatch({ cron: '0 9 * * 1' }, { cron: '0 9 * * *' }).match, true);
+  // 09:00 in two different zones is not the same instant.
+  assert.equal(cadenceMatch({ cron: '0 9 * * *', timezone: 'UTC' }, { cron: '0 9 * * *', timezone: 'America/Los_Angeles' }).match, false);
+  // Unparseable expressions are "unconfirmed", never a silent no.
+  const unknown = cadenceMatch({ cron: '0 9 * * *' }, { cron: 'every morning' });
+  assert.equal(unknown.match, false);
+  assert.equal(unknown.unconfirmed, true);
+  assert.equal(parseCron('0 9 * * *').hours.has(9), true);
+  assert.equal(parseCron('*/15 8-18 * * 1-5').minutes.size, 4);
+  assert.equal(parseCron('@daily'), null);
+  assert.match(describeCron('0 9 * * *', 'America/Los_Angeles'), /every day at 09:00 \(America\/Los_Angeles\)/);
+});
+
+test('the conflict observation asks a question and never claims a schedule', () => {
+  const base = {
+    adapterVersion: '2', runtimeKind: 'hermes', observedFrom: 'runtime_store',
+    transport: { ok: true, code: null, message: null },
+    diagnosis: 'skill_package_missing',
+    skillPresent: false, schedulePresent: false, scheduleEnabled: false,
+    runtimeJobId: null, duplicateJobIds: [],
+  };
+  const result = {
+    needsDecision: true,
+    question: 'Your agent already runs \u201cMorning inbox triage\u201d \u2026 Keep both (default) or replace?',
+    defaultDecision: 'keep-both',
+    conflicts: [{ jobId: 'b89579efa0b8' }, { jobId: 'other-personal-job' }],
+  };
+  const observed = conflictObservation(base, result);
+  assert.equal(observed.diagnosis, 'schedule_conflict', 'the product must ask, not show a missing schedule');
+  assert.equal(observed.conflictSummary, result.question);
+  assert.equal(observed.conflictDefault, 'keep-both');
+  assert.deepEqual(observed.conflictJobIds, ['b89579efa0b8', 'other-personal-job']);
+  // Honest about what the runtime contains: nothing was scheduled for this install.
+  assert.equal(observed.schedulePresent, false);
+  assert.equal(observed.runtimeJobId, null);
+  // The rest of the observation is preserved, not replaced by the diagnosis.
+  assert.equal(observed.transport.ok, true);
+  assert.equal(observed.observedFrom, 'runtime_store');
+
+  // A missing default can only ever be keep-both; replace is never inferred.
+  const bare = conflictObservation(base, { question: 'q' });
+  assert.equal(bare.conflictDefault, 'keep-both');
+  assert.deepEqual(bare.conflictJobIds, []);
 });
