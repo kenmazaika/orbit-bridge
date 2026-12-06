@@ -233,6 +233,19 @@ commit, publish, approve — is `awaiting_feedback`: the ball is with them. Use 
 together with `continue: true`, where Orbit immediately queues the next turn; a `working`
 with no continuation is reported to the human as *needs your input*, never as a spinner.
 
+### Result delivery
+
+The result POST is the only copy of a finished turn, so it is not left to a single attempt.
+Every API request has a deadline that also covers the body read; a completed result is
+retried in place (bounded attempts and wall-clock), reconciled against the action's own
+state before a repeat, and spooled to disk if it still cannot be delivered. A later start
+(or the poll loop) re-posts the spool. A result that was not delivered is a typed failure
+(`result_delivery_deferred`) that names the transport code and the spool path — never a
+silent success, never a generic product error, and never a reason to re-run the agent.
+The spool is per-environment, so a staging bridge can never drain a production result.
+
+The full contract is [`docs/result-delivery.md`](docs/result-delivery.md).
+
 ## Skills and the workflow picker
 
 A skill becomes an Orbit workflow by declaring it in its own front matter:

@@ -1,0 +1,301 @@
+{
+  "version": 1,
+  "module": "result-delivery.mjs",
+  "moduleSha256": "ab7cf59af62c0c54e432c02db81bae69a4f4cdff81ea30aaea12a51190f5c765",
+  "cases": [
+    {
+      "id": "deliver-retries-transport-failures-then-succeeds",
+      "script": [
+        "transport",
+        "transport",
+        "ok"
+      ],
+      "options": {
+        "attempts": 3,
+        "retryBaseMs": 10,
+        "holdMs": 5000,
+        "requestTimeout": 50
+      },
+      "expect": {
+        "attempts": 3,
+        "retried": true,
+        "reconciled": false,
+        "posts": 3,
+        "sameBody": true,
+        "spooled": 0,
+        "error": null
+      }
+    },
+    {
+      "id": "deliver-is-bounded-and-spools-when-every-attempt-times-out",
+      "script": [
+        "timeout",
+        "timeout",
+        "timeout"
+      ],
+      "options": {
+        "attempts": 3,
+        "retryBaseMs": 10,
+        "holdMs": 5000,
+        "requestTimeout": 50
+      },
+      "expect": {
+        "attempts": 3,
+        "retried": false,
+        "reconciled": false,
+        "posts": 3,
+        "sameBody": true,
+        "spooled": 1,
+        "error": {
+          "code": "result_delivery_deferred",
+          "status": null,
+          "transport": true,
+          "retryable": true,
+          "spooled": true
+        }
+      }
+    },
+    {
+      "id": "deliver-reconciles-a-committed-result-without-reposting",
+      "script": [
+        "timeout"
+      ],
+      "reconcileAfter": true,
+      "options": {
+        "attempts": 3,
+        "retryBaseMs": 10,
+        "holdMs": 5000,
+        "requestTimeout": 50
+      },
+      "expect": {
+        "attempts": 1,
+        "retried": false,
+        "reconciled": true,
+        "posts": 1,
+        "sameBody": true,
+        "spooled": 0,
+        "error": null
+      }
+    },
+    {
+      "id": "deliver-accepts-an-idempotent-duplicate-after-a-lost-reply",
+      "script": [
+        "timeout",
+        "duplicate"
+      ],
+      "options": {
+        "attempts": 2,
+        "retryBaseMs": 10,
+        "holdMs": 5000,
+        "requestTimeout": 50
+      },
+      "expect": {
+        "attempts": 2,
+        "retried": true,
+        "reconciled": false,
+        "posts": 2,
+        "sameBody": true,
+        "spooled": 0,
+        "error": null
+      }
+    },
+    {
+      "id": "deliver-does-not-retry-a-definitive-refusal",
+      "script": [
+        "refused:409"
+      ],
+      "options": {
+        "attempts": 3,
+        "retryBaseMs": 10,
+        "holdMs": 5000,
+        "requestTimeout": 50
+      },
+      "expect": {
+        "attempts": 1,
+        "retried": false,
+        "reconciled": false,
+        "posts": 1,
+        "sameBody": true,
+        "spooled": 0,
+        "error": {
+          "code": null,
+          "status": 409,
+          "transport": false,
+          "retryable": false,
+          "spooled": false
+        }
+      }
+    },
+    {
+      "id": "deliver-retries-a-transient-5xx",
+      "script": [
+        "refused:503",
+        "ok"
+      ],
+      "options": {
+        "attempts": 3,
+        "retryBaseMs": 10,
+        "holdMs": 5000,
+        "requestTimeout": 50
+      },
+      "expect": {
+        "attempts": 2,
+        "retried": true,
+        "reconciled": false,
+        "posts": 2,
+        "sameBody": true,
+        "spooled": 0,
+        "error": null
+      }
+    },
+    {
+      "id": "flush-leaves-another-environments-entry-in-place",
+      "op": "flush",
+      "spooledBefore": [
+        {
+          "id": "act_staging",
+          "path": "/work/work_1/agent-result",
+          "body": {
+            "actionId": "act_staging",
+            "reply": "finished",
+            "token": "claim-token"
+          },
+          "environment": "staging"
+        }
+      ],
+      "options": {
+        "attempts": 3,
+        "retryBaseMs": 10,
+        "holdMs": 5000,
+        "requestTimeout": 50
+      },
+      "expect": {
+        "delivered": [],
+        "posts": 0,
+        "spooled": 1,
+        "refused": 0,
+        "error": null
+      }
+    },
+    {
+      "id": "flush-quarantines-an-entry-orbit-refuses",
+      "op": "flush",
+      "spooledBefore": [
+        {
+          "id": "act_refused",
+          "path": "/work/work_1/agent-result",
+          "body": {
+            "actionId": "act_refused",
+            "reply": "finished",
+            "token": "claim-token"
+          }
+        }
+      ],
+      "script": [
+        "refused:409"
+      ],
+      "options": {
+        "attempts": 3,
+        "retryBaseMs": 10,
+        "holdMs": 5000,
+        "requestTimeout": 50
+      },
+      "expect": {
+        "delivered": [],
+        "posts": 1,
+        "spooled": 0,
+        "refused": 1,
+        "error": null
+      }
+    },
+    {
+      "id": "flush-keeps-an-entry-the-wire-cannot-deliver",
+      "op": "flush",
+      "spooledBefore": [
+        {
+          "id": "act_offline",
+          "path": "/work/work_1/agent-result",
+          "body": {
+            "actionId": "act_offline",
+            "reply": "finished",
+            "token": "claim-token"
+          }
+        }
+      ],
+      "script": [
+        "transport"
+      ],
+      "options": {
+        "attempts": 3,
+        "retryBaseMs": 10,
+        "holdMs": 5000,
+        "requestTimeout": 50
+      },
+      "expect": {
+        "delivered": [],
+        "posts": 1,
+        "spooled": 1,
+        "refused": 0,
+        "error": null
+      }
+    },
+    {
+      "id": "report-failure-is-bounded-and-reports-it-was-not-delivered",
+      "op": "report",
+      "script": [
+        "transport",
+        "transport"
+      ],
+      "options": {
+        "attempts": 2,
+        "requestTimeout": 50
+      },
+      "expect": {
+        "reported": false,
+        "posts": 2,
+        "bodies": [
+          {
+            "error": "boom",
+            "retryable": true,
+            "token": "claim-token"
+          },
+          {
+            "error": "boom",
+            "retryable": true,
+            "token": "claim-token"
+          }
+        ],
+        "error": null
+      }
+    },
+    {
+      "id": "report-failure-recovers-on-the-second-attempt",
+      "op": "report",
+      "script": [
+        "transport",
+        "ok"
+      ],
+      "options": {
+        "attempts": 2,
+        "requestTimeout": 50
+      },
+      "expect": {
+        "reported": true,
+        "posts": 2,
+        "bodies": [
+          {
+            "error": "boom",
+            "retryable": true,
+            "token": "claim-token"
+          },
+          {
+            "error": "boom",
+            "retryable": true,
+            "token": "claim-token"
+          }
+        ],
+        "error": null
+      }
+    }
+  ]
+}

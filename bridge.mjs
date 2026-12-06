@@ -15,6 +15,10 @@ import { join, resolve, isAbsolute, sep, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { discoverWorkflows } from './scripts/orbit-workflow-catalog.mjs';
 import { agentPayload, redactSecrets, saveRawOutput } from './agent-payload.mjs';
+import {
+  deadlineGuard, deliverResult, flushResultOutbox, httpFailure, positiveMs, reportActionFailure,
+  ResultOutbox, sleep, TransportFailure,
+} from './result-delivery.mjs';
 import { CleanRoomRefused, adapterIsolationViolations } from './lib/clean-room.mjs';
 import { adapterFor, inferRuntime, RuntimeUnavailable } from './lib/native-schedule.mjs';
 
@@ -46,6 +50,34 @@ export function bridgeCacheDir() {
 }
 export function statusPath() {
   return join(bridgeCacheDir(), 'status.json');
+}
+
+// ----------------------------------------------------- result-delivery state ---
+// A finished result that could not be posted is kept until it can be. That spool is
+// per-environment: two bridges (say production and a staging copy) that point at
+// different workspaces must never drain each other's results. ORBIT_BRIDGE_ENVIRONMENT
+// names the process; when it is unset the historical single-environment path is kept, so
+// an existing install needs no migration.
+export function runtimeEnvironment(env = process.env) {
+  const raw = String(env.ORBIT_BRIDGE_ENVIRONMENT || '').trim().toLowerCase();
+  if (!raw) return null;
+  return raw.replace(/[^a-z0-9._-]/g, '-').slice(0, 64) || null;
+}
+export function bridgeStateDir(env = process.env) {
+  const root = env.XDG_STATE_HOME || join(homedir(), '.local', 'state');
+  const environment = runtimeEnvironment(env);
+  return join(root, 'orbit-bridge', ...(environment ? [environment] : []));
+}
+export function resultOutboxDir(env = process.env) {
+  return env.ORBIT_BRIDGE_OUTBOX || join(bridgeStateDir(env), 'outbox');
+}
+let defaultOutbox = null;
+/** The outbox this process drains. One instance per process; tests pass their own. */
+export function resultOutbox() {
+  if (!defaultOutbox) {
+    defaultOutbox = new ResultOutbox(resultOutboxDir(), { environment: runtimeEnvironment() });
+  }
+  return defaultOutbox;
 }
 let runtimeStatus = null;
 export function writeStatus(patch = {}) {
@@ -204,41 +236,71 @@ if (RUN_MAIN && !CHECK_ONLY) {
   for (const sig of ['SIGINT', 'SIGTERM', 'SIGHUP']) process.on(sig, () => requestStop(sig));
 }
 
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const enc = encodeURIComponent;
+const requestTimeoutMs = () => positiveMs(process.env.ORBIT_BRIDGE_REQUEST_TIMEOUT_MS, 20000);
 
-async function call(path, method = 'GET', body) {
-  const res = await fetch(BASE + path, {
-    method,
-    headers: {
-      Authorization: `Bearer ${TOKEN}`,
-      'Content-Type': 'application/json',
-      'User-Agent': `orbit-bridge/${VERSION}`,
-    },
-    body: body === undefined ? undefined : JSON.stringify(body),
-    redirect: 'follow',
+// Every request carries a deadline that also covers the body read: a server can send
+// headers and then stall forever, and a completed result must not wait on that. A
+// connection failure is a typed `TransportFailure`, so callers can tell "the agent
+// finished but the wire failed" from "Orbit refused this".
+async function call(path, method = 'GET', body, { timeoutMs, signal } = {}) {
+  const guard = deadlineGuard({
+    timeoutMs: positiveMs(timeoutMs, requestTimeoutMs()), label: `${method} ${path}`, signal,
   });
-  const text = await res.text();
-  const type = String(res.headers.get('content-type') || '');
-  // A redirect that lands on an HTML page means the request never reached the API:
-  // the wrong base URL, a stale path, or auth. Parsing that HTML as {} was how a
-  // session read returned "no messages" and an empty queue looked like "no work" (D20).
-  if (!/json/i.test(type)) {
-    const where = res.url && !res.url.startsWith(BASE + path) ? ` (redirected to ${res.url.replace(/\?.*$/, '')})` : '';
-    throw new Error(`${method} ${path} -> ${res.status} ${type || 'no content-type'}${where}: expected JSON. ` +
-      `Check ORBIT_BASE (it should be the Orbit origin, e.g. https://orbit.example.com; the /api/v1 prefix is added automatically).`);
+  try {
+    const res = await guard.race(fetch(BASE + path, {
+      method,
+      headers: {
+        Authorization: `Bearer ${TOKEN}`,
+        'Content-Type': 'application/json',
+        'User-Agent': `orbit-bridge/${VERSION}`,
+      },
+      body: body === undefined ? undefined : JSON.stringify(body),
+      redirect: 'follow',
+      signal: guard.signal,
+    }));
+    const text = await guard.race(res.text());
+    const type = String(res.headers.get('content-type') || '');
+    // A redirect that lands on an HTML page means the request never reached the API:
+    // the wrong base URL, a stale path, or auth. Parsing that HTML as {} was how a
+    // session read returned "no messages" and an empty queue looked like "no work" (D20).
+    if (!/json/i.test(type)) {
+      const where = res.url && !res.url.startsWith(BASE + path) ? ` (redirected to ${res.url.replace(/\?.*$/, '')})` : '';
+      const error = new Error(`${method} ${path} -> ${res.status} ${type || 'no content-type'}${where}: expected JSON. ` +
+        `Check ORBIT_BASE (it should be the Orbit origin, e.g. https://orbit.example.com; the /api/v1 prefix is added automatically).`);
+      error.status = res.status;
+      // A 502 from a proxy is transient; a login page served with 200 is not.
+      error.retryable = res.status === 408 || res.status === 429 || res.status >= 500;
+      error.data = { content_type: type || null, redirected_to: res.url || null };
+      throw error;
+    }
+    let data = {};
+    try { data = JSON.parse(text || '{}'); } catch { data = { raw: text.slice(0, 300) }; }
+    if (!res.ok) {
+      // Callers need the status, not a printed sentence: a 409 is a *refused* write
+      // that must preserve the current revision, not a generic transport failure.
+      const error = httpFailure(method, path, res.status, data.error || data.raw || '');
+      error.data = data;
+      throw error;
+    }
+    return data;
+  } catch (error) {
+    if (error instanceof TransportFailure || error.status) throw error;
+    throw new TransportFailure(`${method} ${path} failed: ${error.message || String(error)}`, {
+      code: guard.timedOut() ? 'transport_timeout' : 'transport_failure', cause: error,
+    });
+  } finally {
+    guard.clear();
   }
-  let data = {};
-  try { data = JSON.parse(text || '{}'); } catch { data = { raw: text.slice(0, 300) }; }
-  if (!res.ok) {
-    const error = new Error(`${method} ${path} -> ${res.status} ${data.error || data.raw || ''}`);
-    // Callers need the status, not a printed sentence: a 409 is a *refused* write
-    // that must preserve the current revision, not a generic transport failure.
-    error.status = res.status;
-    error.data = data;
-    throw error;
-  }
-  return data;
+}
+
+/**
+ * The delivery core's transport seam: `(path, { method, body, timeoutMs })`, where `body`
+ * is an object. This is the only adapter the shared implementation needs from an
+ * edition, so the outbox and retry logic cannot differ between them.
+ */
+async function apiRequest(path, { method = 'GET', body, timeoutMs, signal } = {}) {
+  return call(path, method, body, { timeoutMs, signal });
 }
 
 // ------------------------------------------------------- workflow catalog ---
@@ -1141,7 +1203,8 @@ const handlers = {
   'workflow.run': workflowAction,
 };
 
-async function workAction(a, token) {
+async function workAction(a, token, context = {}) {
+  const outbox = context.outbox || resultOutbox();
   const ctx = await workState(a);
   // Capture the base BEFORE the agent runs. A revision the agent publishes during the
   // turn then differs from this base, and the automatic publish below receives 409
@@ -1292,7 +1355,11 @@ async function workAction(a, token) {
   // "Completed" is a delivery claim. If the document could not be confirmed, the ball
   // is with the human: the work ran, the artifact did not.
   if (!delivery.confirmed && claim && nextState === 'completed') nextState = 'awaiting_feedback';
-  await call(`/work/${enc(a.work_id)}/agent-result`, 'POST', {
+  // The agent already finished: this POST is the only copy of its answer. A transport
+  // failure is retried here (the result is idempotent per actionId), a result that still
+  // cannot be delivered is spooled, and the failure names that instead of reporting an
+  // unknown product error. The agent is never re-run for a delivery retry.
+  await deliverResult(apiRequest, `/work/${enc(a.work_id)}/agent-result`, {
     actionId: a.id,
     reply,
     plan,
@@ -1301,7 +1368,7 @@ async function workAction(a, token) {
     continue: wantsContinue,
     state: nextState,
     token,
-  });
+  }, { actionId: a.id, workId: a.work_id, outbox });
 }
 
 async function artifactAction(a, token) {
@@ -1467,7 +1534,7 @@ async function processAction(a) {
     state: 'busy',
     action: { id: a.id, action: a.action, started_at: new Date().toISOString() },
   });
-  await handler(a, token);
+  await handler(a, token, { outbox: resultOutbox() });
   console.log(`[${new Date().toISOString()}] ${a.action} ${a.id} done`);
 }
 
@@ -1496,6 +1563,15 @@ async function main() {
   await reportReadiness(check);
   scheduleCatalogSync();
   scheduleReadinessRefresh();
+  // A result spooled before a crash or restart is re-posted before any new work is
+  // claimed. The result POST is idempotent per actionId, so a committed result whose
+  // reply was lost is safe to repeat.
+  try {
+    const delivered = await flushResultOutbox(apiRequest, resultOutbox());
+    if (delivered.length) console.log(`orbit-bridge: re-posted ${delivered.length} spooled result(s)`);
+  } catch (error) {
+    console.error(`orbit-bridge: spooled result delivery failed: ${error.message}`);
+  }
   let backoff = INTERVAL;
   // Repeated failures are evidence the agent changed after startup; re-verify rather
   // than keep polling and showing the last good result.
@@ -1507,9 +1583,18 @@ async function main() {
       void refreshReadiness();
     }
   };
+  let lastOutboxFlush = Date.now();
   for (;;) {
     if (stopping) break;
     try {
+      // Retry spooled results while the action's claim may still be live. Throttled:
+      // the outbox is usually empty and this must not add an RTT to every poll.
+      if (Date.now() - lastOutboxFlush > 15000) {
+        lastOutboxFlush = Date.now();
+        await flushResultOutbox(apiRequest, resultOutbox()).catch((error) => {
+          console.error(`outbox flush: ${error.message}`);
+        });
+      }
       const { requests = [] } = await call('/agent/actions');
       for (const a of requests) {
         if (stopping) break;
@@ -1518,7 +1603,15 @@ async function main() {
         catch (e) {
           console.error(`action ${a.id} failed: ${e.message}`);
           noteFailure();
-          try { await call(`/agent/actions/${enc(a.id)}/fail`, 'POST', { error: redactSecrets(e.message), retryable: true }); } catch {}
+          // A transport failure is retryable by definition; a definitive refusal (409)
+          // is not. Losing this report leaves the step claimed until its lease expires,
+          // so it gets the same bounded retry as any other delivery.
+          const retryable = e.status ? Boolean(e.retryable) : true;
+          const reported = await reportActionFailure(apiRequest, a.id, redactSecrets(e.message), undefined, { retryable });
+          if (!reported) {
+            console.error(`[${a.id}] failure report not delivered`
+              + `${e.spoolPath ? `; completed result remains spooled at ${e.spoolPath}` : ''}`);
+          }
         } finally {
           actionRunning = false;
           writeStatus({ state: 'idle', action: null, last_action_at: new Date().toISOString() });
@@ -1540,6 +1633,7 @@ async function main() {
 
 export {
   workPrompt, workTranscript, workAction, workSessionBlock, workState, workArtifactId,
+  apiRequest,
   // Test seams for the readiness report and the parser boundary. Importing this module
   // does not start a poller (RUN_MAIN is false), so these are safe to exercise directly.
   selfCheck, reportReadiness, refreshReadiness, syncWorkflowCatalog,

@@ -71,6 +71,12 @@ Its copy of the corpus lives at `orbit-cloud/tests/fixtures/bridge-parity/cases.
 repo compares both checkouts live. A parser change is not complete until the corpus is
 regenerated and copied to the hosted edition.
 
+The same mechanism carries the result-delivery contract: [`result-delivery.mjs`](../result-delivery.mjs),
+[`parity/result-delivery-probe.mjs`](../parity/result-delivery-probe.mjs) and
+[`parity/result-delivery.cases.json`](../parity/result-delivery.cases.json) are vendored
+byte-for-byte into the hosted edition and compared by the same parity check. See
+[`docs/result-delivery.md`](result-delivery.md).
+
 ```
 node scripts/export-parity-cases.mjs   # regenerate after ANY parser or fixture change
 ```
