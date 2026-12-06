@@ -8,7 +8,8 @@
 //
 // Usage:
 //   orbit-workflow verify    --spec spec.json
-//   orbit-workflow ensure    --spec spec.json
+//   orbit-workflow scan      --spec spec.json
+//   orbit-workflow ensure    --spec spec.json [--conflict keep-both|replace|default]
 //   orbit-workflow adopt     --spec spec.json
 //   orbit-workflow unregister --spec spec.json
 //   orbit-workflow reconcile --spec spec.json [--repair]
@@ -19,7 +20,13 @@
 //
 // Spec shape (the action payload Orbit enqueues):
 //   {"installationId":"wfinst_…","definition":{"skill":"quick-wins","label":"Quick Wins","prompt":"…"},
-//    "schedule":{"cron":"0 9 * * *"},"desired":{"timezone":"America/Los_Angeles","paused":false}}
+//    "schedule":{"cron":"0 9 * * *"},"desired":{"timezone":"America/Los_Angeles","paused":false,
+//     "conflictDecision":"keep-both"}}
+//
+// `scan` lists the native jobs that already share this workflow's cadence or
+// topic. `ensure` refuses to write anything until a personal (non-Orbit) match
+// is answered with --conflict keep-both|replace; keep-both is the default, and
+// `replace` disables the existing job — it never deletes it.
 //
 // An adopted (registered) workflow carries the person's own job instead of a
 // schedule Orbit may write:
@@ -31,10 +38,10 @@
 import { readFileSync } from 'node:fs';
 import { adapterFor, inferRuntime, reconcile, RuntimeUnavailable } from '../lib/native-schedule.mjs';
 
-const COMMANDS = ['verify', 'ensure', 'adopt', 'unregister', 'reconcile', 'pause', 'resume', 'remove', 'run'];
+const COMMANDS = ['verify', 'scan', 'ensure', 'adopt', 'unregister', 'reconcile', 'pause', 'resume', 'remove', 'run'];
 
 function usage(code = 2) {
-  process.stderr.write(`usage: orbit-workflow <${COMMANDS.join('|')}> --spec <file|-> [--runtime openclaw|hermes] [--repair] [--json]\n`);
+  process.stderr.write(`usage: orbit-workflow <${COMMANDS.join('|')}> --spec <file|-> [--runtime openclaw|hermes] [--conflict keep-both|replace|default] [--repair] [--json]\n`);
   process.exit(code);
 }
 
@@ -45,9 +52,11 @@ if (!COMMANDS.includes(command)) usage();
 let specPath = '';
 let runtime = '';
 let repair = false;
+let conflictDecision = null;
 for (let i = 1; i < argv.length; i++) {
   if (argv[i] === '--spec') specPath = argv[++i];
   else if (argv[i] === '--runtime') runtime = argv[++i];
+  else if (argv[i] === '--conflict') conflictDecision = argv[++i];
   else if (argv[i] === '--repair') repair = true;
   else if (argv[i] === '--json') { /* output is always JSON */ }
   else usage();
@@ -93,6 +102,8 @@ async function ensureSpec() {
     cron: schedule.cron,
     timezone: desired.timezone,
     paused: Boolean(desired.paused),
+    conflictDecision: conflictDecision ?? desired.conflictDecision ?? null,
+    topics: Array.isArray(spec.topics) ? spec.topics.map(String) : [],
   });
 }
 
@@ -114,6 +125,16 @@ try {
   } else if (command === 'unregister') {
     result = await adapter.unregister({ nativeJobId });
     result.observed = await observe();
+  } else if (command === 'scan') {
+    result = await adapter.scanConflicts({
+      installationId,
+      skill: def.skill,
+      label: def.label || def.skill,
+      prompt: def.prompt || `Run the ${def.label || def.skill} workflow.`,
+      cron: schedule.cron,
+      timezone: desired.timezone || schedule.timezone || '',
+      topics: Array.isArray(spec.topics) ? spec.topics.map(String) : [],
+    });
   } else if (command === 'reconcile') {
     let observed = await observe();
     const decision = adopted
@@ -152,6 +173,8 @@ try {
   const evidence = result?.observed ?? result;
   const unreachable = evidence?.transport?.ok === false;
   process.stdout.write(JSON.stringify(result, null, 2) + '\n');
+  // 4 = installed nothing because a personal loop needs an explicit decision.
+  if (result?.needsDecision) process.exit(4);
   process.exit(unreachable ? 3 : 0);
 } catch (e) {
   if (e instanceof RuntimeUnavailable) {

@@ -36,9 +36,12 @@ id (`wfinst_…`, itself `sha256("wfinst/v1|workspace|definition|runner|install_
 Rules pinned by `tests/native-schedule.test.mjs`:
 
 1. **Nothing is edited or deleted unless the identity matches exactly.** A job
-   without the marker is never a candidate, so unrelated native schedules — including
-   the operator's personal crontab entries and hand-made agent jobs — are untouched.
-   Removal of an unknown installation returns `alreadyGone: true` and changes nothing.
+   without the marker is never the *edit* target, so unrelated native schedules —
+   including the operator's personal crontab entries and hand-made agent jobs — are
+   never touched by install, update, pause, resume or remove. Removal of an unknown
+   installation returns `alreadyGone: true` and changes nothing. (The one deliberate
+   exception is an explicit `replace` answer to the pre-existing-loop scan in §2.1,
+   which *disables* — never deletes — a colliding personal job.)
 2. **Repeated installs edit the same job.** `ensure` lists, matches, then edits.
 3. **Interruption is recoverable.** If the process dies between `add` and the
    follow-up read, the next `ensure` finds the job by its marker and adopts it —
@@ -52,6 +55,46 @@ Rules pinned by `tests/native-schedule.test.mjs`:
    installed, `ensure` returns `skillMissing` and creates nothing.
 6. **An existing package is never overwritten.** A local edit survives setup;
    upgrades compare content hashes.
+
+### 2.1 Pre-existing loops (non-Orbit)
+
+Marker-scoped matching can only see jobs Orbit created. A loop the person already
+ran by hand, or with another tool, is invisible to it — so installing next to it
+used to create a second loop on the same cadence without ever saying so (D5).
+
+`scanConflicts(spec)` is a read-only pass over **every** native job:
+
+| Job | Classification | Effect on install |
+|---|---|---|
+| carries this installation's marker | `owned` | the idempotent edit target, not a collision |
+| carries another `orbit-installation:` marker | `orbit` | reported as `informational`; no decision needed |
+| no Orbit marker at all | `personal` | a collision **requires an explicit decision** |
+
+A collision is `same_cadence` (two schedules fire within 15 minutes: identical
+cron, or the same local clock time on an overlapping weekday; different timezones
+are compared as absolute instants across a winter and a summer window),
+`same_topic` (a token or two-word phrase from the workflow's skill name/label
+appears in the job's name/description/prompt), or both. Cron expressions that
+cannot be parsed are reported as `uncomparable`, never as "no collision".
+
+`ensure()` then behaves like this:
+
+```
+no personal collision                      → install/edit exactly as before
+personal collision, no decision            → NOTHING is written (not even the skill)
+                                             → needsDecision: true, question, default keep-both
+personal collision, decision keep-both     → install/edit; the personal job stays enabled
+personal collision, decision replace       → install/edit; the personal job is DISABLED
+                                             (never deleted; reported in `replaced`)
+```
+
+`conflictDecision` comes from the action's `desired.conflictDecision` (the product
+sets it through `POST /workflow-installations/:id/conflict`) or from
+`orbit-workflow ensure --conflict keep-both|replace|default`. `default` resolves to
+keep-both — there is no path to a silent replace. On the first install with a
+collision the bridge posts an observation with `diagnosis: schedule_conflict`, so
+the product shows *Needs your decision* with the job names instead of a bare
+"schedule missing"; the decision endpoint is the only way to record the answer.
 
 Package identity is the canonical file hash (`CONTRACTS.md` §6.4). Caches
 (`__pycache__`, `.pytest_cache`, `.mypy_cache`, `.ruff_cache`, `.venv`, `*.pyc`,

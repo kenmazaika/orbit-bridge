@@ -20,7 +20,7 @@ import {
   ResultOutbox, sleep, TransportFailure,
 } from './result-delivery.mjs';
 import { CleanRoomRefused, adapterIsolationViolations } from './lib/clean-room.mjs';
-import { adapterFor, inferRuntime, RuntimeUnavailable } from './lib/native-schedule.mjs';
+import { adapterFor, conflictObservation, inferRuntime, RuntimeUnavailable } from './lib/native-schedule.mjs';
 
 /**
  * ORBIT_BASE is the Orbit *origin*: that is what the README and the setup instruction
@@ -1458,6 +1458,11 @@ function workflowSpec(a) {
     adopted: p.mode === 'adopted' || desired.mode === 'adopted' || adoption.mode === 'adopted',
     nativeJobId: String(adoption.nativeJobId || p.nativeJobId || desired.nativeJobId || ''),
     fingerprint: String(adoption.fingerprint || p.fingerprint || desired.fingerprint || ''),
+    // The person's answer to "keep both / replace" travels with the retried
+    // install. It is never inferred: absent means ask again, and the documented
+    // default ('default' → keep-both) is still an explicit answer.
+    conflictDecision: desired.conflictDecision ?? p.conflictDecision ?? null,
+    topics: Array.isArray(p.topics) ? p.topics.map(String) : [],
   };
 }
 
@@ -1522,8 +1527,23 @@ async function workflowAction(a, token) {
       // create a second schedule.
       if (!spec.cron || !spec.timezone) throw new Error('workflow_schedule_missing');
       const res = await adapter.ensure({ ...spec, paused: spec.paused });
+      if (res.needsDecision) {
+        // Nothing was written. Report the pre-existing loop and ask; the next
+        // install action carries the answer.
+        const observed = conflictObservation(
+          await adapter.verify({ installationId: spec.installationId, skill: spec.skill }), res,
+        );
+        await call(`/workflow-installations/${enc(spec.installationId)}/verify`, 'POST', observed);
+        await call(`/agent/actions/${enc(a.id)}/complete`, 'POST', { reply: res.question, token });
+        return;
+      }
       if (res.skillMissing) {
         reply = `The ${spec.skill} skill is not installed, so no schedule was created.`;
+      } else if (res.conflicts && res.conflicts.length) {
+        const names = res.conflicts.map((c) => `“${c.name || c.jobId}”`).join(', ');
+        reply = res.decision === 'replace'
+          ? `Installed the skill and native schedule, and paused your existing ${names}. No job was deleted.`
+          : `Installed the skill and native schedule and kept your existing ${names} running. Both are enabled.`;
       } else if (a.action === 'workflow.update') {
         reply = 'Updated the native schedule in place.';
       } else {
