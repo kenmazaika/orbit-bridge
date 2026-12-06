@@ -1195,6 +1195,8 @@ const handlers = {
   'artifact.publish': publishAction,
   'inbox.decision': inboxAction,
   'workflow.install': workflowAction,
+  'workflow.adopt': workflowAction,
+  'workflow.unregister': workflowAction,
   'workflow.update': workflowAction,
   'workflow.reconcile': workflowAction,
   'workflow.pause': workflowAction,
@@ -1442,6 +1444,7 @@ function workflowSpec(a) {
   const def = p.definition && typeof p.definition === 'object' ? p.definition : {};
   const schedule = p.schedule && typeof p.schedule === 'object' ? p.schedule : {};
   const desired = p.desired && typeof p.desired === 'object' ? p.desired : {};
+  const adoption = p.adoption && typeof p.adoption === 'object' ? p.adoption : {};
   return {
     installationId: String(p.installationId || a.workflow_installation_id || ''),
     skill: String(def.skill || ''),
@@ -1450,6 +1453,11 @@ function workflowSpec(a) {
     cron: String(schedule.cron || ''),
     timezone: String(desired.timezone || schedule.timezone || ''),
     paused: Boolean(desired.paused),
+    // Adopted work carries the person's own native job; the adapter must read it,
+    // never write it.
+    adopted: p.mode === 'adopted' || desired.mode === 'adopted' || adoption.mode === 'adopted',
+    nativeJobId: String(adoption.nativeJobId || p.nativeJobId || desired.nativeJobId || ''),
+    fingerprint: String(adoption.fingerprint || p.fingerprint || desired.fingerprint || ''),
   };
 }
 
@@ -1457,26 +1465,58 @@ async function workflowAction(a, token) {
   const spec = workflowSpec(a);
   if (!spec.installationId) throw new Error('workflow_installation_id_missing');
   if (!spec.skill) throw new Error('workflow_skill_missing');
+  if (spec.adopted && !spec.nativeJobId) throw new Error('workflow_native_job_missing');
   const adapter = adapterFor(inferRuntime());
   let reply = '';
+  const observe = () => (spec.adopted
+    ? adapter.verifyAdopted({ nativeJobId: spec.nativeJobId, fingerprint: spec.fingerprint, skill: spec.skill })
+    : adapter.verify({ installationId: spec.installationId, skill: spec.skill }));
 
   try {
-    if (a.action === 'workflow.remove') {
-      const res = await adapter.remove(spec.installationId);
-      reply = res.alreadyGone
-        ? 'No matching native schedule was present; nothing unrelated was touched.'
-        : 'Removed the native schedule this workflow installed.';
+    if (a.action === 'workflow.unregister') {
+      // Registration is an Orbit record. Unregistering must leave the native job
+      // exactly as it was, still enabled and still firing.
+      const res = await adapter.unregister({ nativeJobId: spec.nativeJobId });
+      reply = res.nativeJobPreserved
+        ? 'Removed the Orbit registration. Your own schedule was not touched and keeps running.'
+        : 'Removed the Orbit registration; no matching native job was present.';
+    } else if (a.action === 'workflow.remove') {
+      if (spec.adopted) {
+        const res = await adapter.unregister({ nativeJobId: spec.nativeJobId });
+        reply = res.nativeJobPreserved
+          ? 'Removed the Orbit registration. Your own schedule was not touched and keeps running.'
+          : 'Removed the Orbit registration; no matching native job was present.';
+      } else {
+        const res = await adapter.remove(spec.installationId);
+        reply = res.alreadyGone
+          ? 'No matching native schedule was present; nothing unrelated was touched.'
+          : 'Removed the native schedule this workflow installed.';
+      }
     } else if (a.action === 'workflow.pause' || a.action === 'workflow.resume') {
       const enabled = a.action === 'workflow.resume';
-      const res = await adapter.setEnabled(spec.installationId, enabled);
+      const res = spec.adopted
+        ? await adapter.setEnabledForJob(spec.nativeJobId, enabled)
+        : await adapter.setEnabled(spec.installationId, enabled);
       if (!res.ok) throw new Error('workflow_not_installed');
       reply = enabled ? 'Resumed the native schedule.' : 'Paused the native schedule.';
     } else if (a.action === 'workflow.run') {
-      const res = await adapter.runNow(spec.installationId);
+      const res = spec.adopted
+        ? await adapter.runNowForJob(spec.nativeJobId)
+        : await adapter.runNow(spec.installationId);
       if (!res.ok) throw new Error('workflow_not_installed');
       await call(`/agent/actions/${enc(a.id)}/complete`, 'POST', { reply: 'Triggered one run now.', token });
       return;
+    } else if (a.action === 'workflow.adopt') {
+      // Registration reads the person's job and records its fingerprint. The
+      // adapter refuses if the job is gone or no longer matches what Orbit was
+      // asked to register.
+      const res = await adapter.adopt({
+        nativeJobId: spec.nativeJobId, fingerprint: spec.fingerprint, skill: spec.skill,
+      });
+      if (!res.adopted) throw new Error(`workflow_adoption_${res.reason}`);
+      reply = `Registered your existing schedule (“${res.jobName || spec.nativeJobId}”). Nothing about it was changed.`;
     } else {
+      if (spec.adopted) throw new Error('adopted_workflow_is_never_installed');
       // install | update | reconcile are all "make the native state match this
       // desired configuration". ensure() edits its own job, so a retry cannot
       // create a second schedule.
@@ -1497,7 +1537,7 @@ async function workflowAction(a, token) {
     // action so it is retried rather than silently dropped.
     if (err instanceof RuntimeUnavailable) {
       try {
-        const observed = await adapter.verify({ installationId: spec.installationId, skill: spec.skill });
+        const observed = await observe();
         await call(`/workflow-installations/${enc(spec.installationId)}/verify`, 'POST', observed);
       } catch { /* the bridge's own reporting path may be down too; the action still fails */ }
       throw new Error(`${err.code}: ${err.message}`);
@@ -1507,7 +1547,7 @@ async function workflowAction(a, token) {
 
   // Report what the runtime actually contains. This is the only path that can
   // make a workflow active in Orbit.
-  const observed = await adapter.verify({ installationId: spec.installationId, skill: spec.skill });
+  const observed = await observe();
   await call(`/workflow-installations/${enc(spec.installationId)}/verify`, 'POST', observed);
   await call(`/agent/actions/${enc(a.id)}/complete`, 'POST', { reply, token });
 }

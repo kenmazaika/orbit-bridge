@@ -9,6 +9,8 @@
 // Usage:
 //   orbit-workflow verify    --spec spec.json
 //   orbit-workflow ensure    --spec spec.json
+//   orbit-workflow adopt     --spec spec.json
+//   orbit-workflow unregister --spec spec.json
 //   orbit-workflow reconcile --spec spec.json [--repair]
 //   orbit-workflow pause     --spec spec.json
 //   orbit-workflow resume    --spec spec.json
@@ -19,12 +21,17 @@
 //   {"installationId":"wfinst_…","definition":{"skill":"quick-wins","label":"Quick Wins","prompt":"…"},
 //    "schedule":{"cron":"0 9 * * *"},"desired":{"timezone":"America/Los_Angeles","paused":false}}
 //
+// An adopted (registered) workflow carries the person's own job instead of a
+// schedule Orbit may write:
+//   {"installationId":"wfinst_…","adoption":{"mode":"adopted","nativeJobId":"<runtime job id>",
+//     "fingerprint":"sha256:…"},"definition":{"skill":"personal-strategist"}}
+//
 // Env: ORBIT_WORKFLOW_RUNTIME=openclaw|hermes (default: inferred from ORBIT_AGENT_CMD)
 
 import { readFileSync } from 'node:fs';
 import { adapterFor, inferRuntime, reconcile, RuntimeUnavailable } from '../lib/native-schedule.mjs';
 
-const COMMANDS = ['verify', 'ensure', 'reconcile', 'pause', 'resume', 'remove', 'run'];
+const COMMANDS = ['verify', 'ensure', 'adopt', 'unregister', 'reconcile', 'pause', 'resume', 'remove', 'run'];
 
 function usage(code = 2) {
   process.stderr.write(`usage: orbit-workflow <${COMMANDS.join('|')}> --spec <file|-> [--runtime openclaw|hermes] [--repair] [--json]\n`);
@@ -55,13 +62,25 @@ const installationId = String(spec.installationId || '');
 const def = spec.definition || {};
 const schedule = spec.schedule || {};
 const desired = spec.desired || {};
+const adoption = spec.adoption && typeof spec.adoption === 'object' ? spec.adoption : {};
+const adopted = adoption.mode === 'adopted' || spec.adopted === true;
+const nativeJobId = String(adoption.nativeJobId || spec.nativeJobId || '');
+const fingerprint = String(adoption.fingerprint || spec.fingerprint || '');
 if (!installationId) { process.stderr.write('orbit-workflow: installationId is required\n'); process.exit(2); }
 if (!def.skill) { process.stderr.write('orbit-workflow: definition.skill is required\n'); process.exit(2); }
+if (adopted && !nativeJobId) { process.stderr.write('orbit-workflow: adoption.nativeJobId is required for an adopted workflow\n'); process.exit(2); }
 
 const adapter = adapterFor(runtime || inferRuntime());
-const observationSpec = { installationId, skill: def.skill };
+const observationSpec = adopted
+  ? { nativeJobId, fingerprint, skill: def.skill }
+  : { installationId, skill: def.skill };
+const adoptionSpec = { nativeJobId, fingerprint, skill: def.skill };
 
 async function ensureSpec() {
+  if (adopted) {
+    // Registration never installs: report the refusal instead of writing.
+    return adapter.ensure({ installationId, skill: def.skill, label: def.label || def.skill, adopted: true });
+  }
   if (!schedule.cron || !desired.timezone) {
     process.stderr.write('orbit-workflow: schedule.cron and desired.timezone are required\n');
     process.exit(2);
@@ -77,32 +96,56 @@ async function ensureSpec() {
   });
 }
 
+async function observe() {
+  return adopted ? adapter.verifyAdopted(observationSpec) : adapter.verify(observationSpec);
+}
+
 try {
   let result;
   if (command === 'verify') {
-    result = await adapter.verify(observationSpec);
+    result = await observe();
+  } else if (command === 'adopt') {
+    const adoptedResult = await adapter.adopt(adoptionSpec);
+    result = { ...adoptedResult, observed: await observe() };
+    if (!adoptedResult.adopted) {
+      process.stdout.write(JSON.stringify(result, null, 2) + '\n');
+      process.exit(1);
+    }
+  } else if (command === 'unregister') {
+    result = await adapter.unregister({ nativeJobId });
+    result.observed = await observe();
   } else if (command === 'reconcile') {
-    let observed = await adapter.verify(observationSpec);
-    const decision = reconcile({ desired: { ...desired, cron: schedule.cron }, observed });
+    let observed = await observe();
+    const decision = adopted
+      ? { status: observed.adoptionDrift ? 'diverged' : 'active', reasons: observed.adoptionDrift ? [{ code: observed.adoptionDrift, message: 'The native job changed since it was registered.' }] : [] }
+      : reconcile({ desired: { ...desired, cron: schedule.cron }, observed });
     let repaired = false;
-    if (repair && observed.transport.ok && decision.status === 'diverged') {
+    if (!adopted && repair && observed.transport.ok && decision.status === 'diverged') {
       // Only a divergence that names a native object is repairable in place.
       await ensureSpec();
-      observed = await adapter.verify(observationSpec);
+      observed = await observe();
       repaired = true;
     }
     result = { decision, repaired, observed };
   } else if (command === 'remove') {
-    result = await adapter.remove(installationId);
-    result.observed = await adapter.verify(observationSpec);
+    if (adopted) {
+      // Removing an adopted workflow must never remove the person's schedule.
+      result = await adapter.unregister({ nativeJobId });
+      result.note = 'Adopted workflows are unregistered, not removed: the native schedule is untouched.';
+    } else {
+      result = await adapter.remove(installationId);
+    }
+    result.observed = await observe();
   } else if (command === 'pause' || command === 'resume') {
-    result = await adapter.setEnabled(installationId, command === 'resume');
-    result.observed = await adapter.verify(observationSpec);
+    result = adopted
+      ? await adapter.setEnabledForJob(nativeJobId, command === 'resume')
+      : await adapter.setEnabled(installationId, command === 'resume');
+    result.observed = await observe();
   } else if (command === 'run') {
-    result = await adapter.runNow(installationId);
+    result = adopted ? await adapter.runNowForJob(nativeJobId) : await adapter.runNow(installationId);
   } else {
     result = await ensureSpec();
-    result.observed = await adapter.verify(observationSpec);
+    result.observed = await observe();
   }
   // Non-zero exit when the runtime could not be observed, so a shell caller
   // does not mistake "unknown" for success.
