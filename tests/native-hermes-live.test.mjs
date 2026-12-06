@@ -37,6 +37,80 @@ const SKIP = !ENABLED ? 'ORBIT_LIVE_NATIVE_TESTS=0'
   : !hermesAvailable() ? `no ${HERMES} on PATH`
     : false;
 
+// ---- the scheduler's next run, derived rather than pinned -------------------
+// Hermes stores the next run as a zone-local wall clock plus its UTC offset
+// (e.g. 2026-12-07T09:00:00-08:00). Derive the expectation from the moment the
+// job was created so the assertion keeps working tomorrow and across DST,
+// instead of freezing the date the test was written.
+
+const ZONE = 'America/Los_Angeles';
+
+function zoneParts(instantMs) {
+  const parts = new Intl.DateTimeFormat('en-US', {
+    timeZone: ZONE,
+    hourCycle: 'h23',
+    year: 'numeric', month: '2-digit', day: '2-digit',
+    hour: '2-digit', minute: '2-digit', second: '2-digit',
+  }).formatToParts(new Date(instantMs));
+  const part = (type) => Number(parts.find((p) => p.type === type).value);
+  return {
+    year: part('year'), month: part('month'), day: part('day'),
+    hour: part('hour'), minute: part('minute'), second: part('second'),
+  };
+}
+
+/** Offset of the zone at an instant, in minutes (negative west of UTC). */
+function zoneOffsetMinutes(instantMs) {
+  const p = zoneParts(instantMs);
+  const wallAsUtc = Date.UTC(p.year, p.month - 1, p.day, p.hour, p.minute, p.second);
+  return Math.round((wallAsUtc - instantMs) / 60_000);
+}
+
+/** The UTC instant of a zone-local wall clock time (DST-safe via iteration). */
+function zoneInstant(year, month, day, hour) {
+  const wallAsUtc = Date.UTC(year, month - 1, day, hour, 0, 0);
+  let guess = wallAsUtc;
+  for (let i = 0; i < 3; i += 1) {
+    const next = wallAsUtc - zoneOffsetMinutes(guess) * 60_000;
+    if (next === guess) break;
+    guess = next;
+  }
+  return guess;
+}
+
+/** Next `hour`:00 in the zone strictly after `afterMs`, formatted the way the
+ *  scheduler stores it: local wall clock + that instant's offset. */
+function expectedNextRun(afterMs, hour = 9) {
+  const local = zoneParts(afterMs);
+  for (let add = 0; add < 3; add += 1) {
+    const day = new Date(Date.UTC(local.year, local.month - 1, local.day + add));
+    const year = day.getUTCFullYear();
+    const month = day.getUTCMonth() + 1;
+    const date = day.getUTCDate();
+    const instant = zoneInstant(year, month, date, hour);
+    if (instant <= afterMs) continue;
+    const offset = zoneOffsetMinutes(instant);
+    const sign = offset < 0 ? '-' : '+';
+    const abs = Math.abs(offset);
+    return `${String(year).padStart(4, '0')}-${String(month).padStart(2, '0')}-${String(date).padStart(2, '0')}`
+      + `T${String(hour).padStart(2, '0')}:00:00${sign}`
+      + `${String(Math.floor(abs / 60)).padStart(2, '0')}:${String(abs % 60).padStart(2, '0')}`;
+  }
+  throw new Error(`no ${hour}:00 in ${ZONE} within three days of ${new Date(afterMs).toISOString()}`);
+}
+
+test('expected next run follows the zone across DST boundaries', () => {
+  // Spring forward: 2027-03-14 02:00 PST -> 03:00 PDT. The 09:00 that day is PDT.
+  assert.equal(expectedNextRun(Date.parse('2027-03-13T12:00:00-08:00')), '2027-03-14T09:00:00-07:00');
+  assert.equal(Date.parse('2027-03-14T09:00:00-07:00'), Date.parse('2027-03-14T16:00:00Z'));
+  // Fall back: 2027-11-07 02:00 PDT -> 01:00 PST. The 09:00 that day is PST.
+  assert.equal(expectedNextRun(Date.parse('2027-11-06T12:00:00-07:00')), '2027-11-07T09:00:00-08:00');
+  assert.equal(Date.parse('2027-11-07T09:00:00-08:00'), Date.parse('2027-11-07T17:00:00Z'));
+  // "Next" is strictly after the anchor, even one second past the hour.
+  assert.equal(expectedNextRun(Date.parse('2027-03-14T09:00:01-07:00')), '2027-03-15T09:00:00-07:00');
+  assert.equal(expectedNextRun(Date.parse('2027-07-01T23:59:00-07:00')), '2027-07-02T09:00:00-07:00');
+});
+
 const SPEC = {
   installationId: 'wfinst_live0000000000000000000000000',
   skill: 'quick-wins',
@@ -109,7 +183,13 @@ test('real hermes scheduler: install, execute, report, edit, pause, remove', { s
   // The reported next execution is the scheduler's, not one Orbit computed.
   const stored = jobs().find((j) => j.id === installed.runtimeJobId);
   assert.equal(Date.parse(installed.nextRunAt), Date.parse(stored.next_run_at));
-  assert.match(stored.next_run_at, /^2026-12-06T09:00:00-08:00$/, 'wall clock + zone offset as the scheduler stored it');
+  // The scheduler stores a zone-local wall clock with its offset. Anchor the
+  // expectation on the scheduler's own creation record, so it is still right
+  // tomorrow and across a DST transition.
+  const createdAtMs = Date.parse(created.job.createdAt);
+  assert.ok(Number.isFinite(createdAtMs), `scheduler recorded when the job was created: ${created.job.createdAt}`);
+  assert.equal(stored.next_run_at, expectedNextRun(createdAtMs),
+    'wall clock + zone offset as the scheduler stored it');
 
   // ---- idempotent: a repeated setup edits the same job
   const again = await sb.adapter.ensure(SPEC);
