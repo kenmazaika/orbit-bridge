@@ -138,26 +138,66 @@ fi
 # ---- prerequisites -----------------------------------------------------------
 # systemd and non-login shells also miss nvm / Hermes-bundled node, so resolve it
 # the same way we resolve the agent: explicit PATH first, then known locations.
+#
+# The version matters as much as the path. /usr/bin/node is 18.x on Ubuntu 24.04
+# while the bridge needs 20+, so "the first node on PATH" can install a unit that
+# starts and dies (or, worse, starts and fails at runtime). Every candidate is
+# probed, and an explicit ORBIT_NODE_BIN is obeyed even when it is too old — the
+# person asked for that binary, so the answer is a clear failure, not a silent
+# substitution.
+NODE_MIN_MAJOR=20
+NODE_SEEN=()
+
+node_version() { # prints "major.minor.patch", or nothing when the candidate is not node
+  "$1" -p 'process.versions.node' 2>/dev/null | head -n 1
+}
+
+node_ok() { # $1 = version string, $2 = required major
+  local major
+  major="${1%%.*}"
+  case "$major" in ''|*[!0-9]*) return 1 ;; esac
+  [ "$major" -ge "$2" ]
+}
+
 find_node() {
-  local cand
-  command -v node 2>/dev/null && return 0
+  local cand version
+  if [ -n "${ORBIT_NODE_BIN:-}" ]; then
+    [ -x "$ORBIT_NODE_BIN" ] || return 1
+    version="$(node_version "$ORBIT_NODE_BIN")"
+    [ -n "$version" ] && node_ok "$version" "$NODE_MIN_MAJOR" || return 1
+    echo "$ORBIT_NODE_BIN"; return 0
+  fi
   for cand in \
+    "$(command -v node 2>/dev/null)" \
     "$RUN_HOME/.local/bin/node" \
     "$RUN_HOME/.npm-global/bin/node" \
     "/usr/local/bin/node" \
     "/usr/bin/node" \
     "$RUN_HOME"/.nvm/versions/node/*/bin/node \
     "$RUN_HOME"/.hermes/tools/node*/bin/node; do
-    [ -x "$cand" ] && { echo "$cand"; return 0; }
+    [ -n "$cand" ] && [ -x "$cand" ] || continue
+    version="$(node_version "$cand")"
+    if [ -n "$version" ] && node_ok "$version" "$NODE_MIN_MAJOR"; then
+      echo "$cand"; return 0
+    fi
+    [ -n "$version" ] && NODE_SEEN+=("$cand (v$version)")
   done
   return 1
 }
 NODE_BIN="$(find_node || true)"
 
 [ -n "$NODE_BIN" ] || {
-  echo "node not found. Install Node 20+ (nodejs.org, apt, or nvm) and re-run." >&2
+  if [ -n "${ORBIT_NODE_BIN:-}" ]; then
+    echo "ORBIT_NODE_BIN=$ORBIT_NODE_BIN is not a Node ${NODE_MIN_MAJOR}+ binary." >&2
+  elif [ "${#NODE_SEEN[@]}" -gt 0 ]; then
+    echo "node ${NODE_MIN_MAJOR}+ is required, but only these were found: ${NODE_SEEN[*]}" >&2
+  else
+    echo "node not found. Install Node ${NODE_MIN_MAJOR}+ (nodejs.org, apt, or nvm) and re-run." >&2
+  fi
+  echo "set ORBIT_NODE_BIN=/absolute/path/to/node to choose one explicitly." >&2
   exit 1
 }
+NODE_VERSION="$(node_version "$NODE_BIN")"
 [ -f "$ENV_FILE" ] || {
   echo "missing env file: $ENV_FILE" >&2
   echo "write ORBIT_BASE, ORBIT_ARTIFACT_BRIDGE_TOKEN and ORBIT_AGENT_CMD there first" >&2
@@ -195,12 +235,22 @@ find_bin() {
 }
 
 case "$AGENT_CMD" in
-  *agent-hermes*)    AGENT_VAR=ORBIT_HERMES_BIN;   AGENT_BIN="${ORBIT_HERMES_BIN:-$(find_bin hermes)}" ;;
-  *agent-openclaw*)  AGENT_VAR=ORBIT_OPENCLAW_BIN; AGENT_BIN="${ORBIT_OPENCLAW_BIN:-$(find_bin openclaw)}" ;;
-  *)                 AGENT_VAR=""; AGENT_BIN="" ;;
+  *agent-hermes*)    AGENT_VAR=ORBIT_HERMES_BIN;   AGENT_NAME=hermes ;;
+  *agent-openclaw*)  AGENT_VAR=ORBIT_OPENCLAW_BIN; AGENT_NAME=openclaw ;;
+  *)                 AGENT_VAR=""; AGENT_NAME="" ;;
 esac
 
 if [ -n "$AGENT_VAR" ]; then
+  # The environment file is what the unit actually runs with, so a path already in it
+  # is the binding one — checking a *different* binary here would pass the preflight
+  # and then fail at startup. Precedence: this shell's explicit override, then the
+  # env file, then discovery on the usual locations.
+  case "$AGENT_VAR" in
+    ORBIT_HERMES_BIN)   AGENT_OVERRIDE="${ORBIT_HERMES_BIN:-}" ;;
+    ORBIT_OPENCLAW_BIN) AGENT_OVERRIDE="${ORBIT_OPENCLAW_BIN:-}" ;;
+  esac
+  AGENT_BIN="${AGENT_OVERRIDE:-$(env_get "$AGENT_VAR")}"
+  [ -n "$AGENT_BIN" ] || AGENT_BIN="$(find_bin "$AGENT_NAME")"
   if [ -z "$AGENT_BIN" ] || [ ! -x "$AGENT_BIN" ]; then
     echo "agent CLI not found for ORBIT_AGENT_CMD='$AGENT_CMD'" >&2
     echo "install it, or set $AGENT_VAR=/absolute/path/to/cli in $ENV_FILE and re-run." >&2
@@ -287,6 +337,7 @@ if [ "$DRY_RUN" = "1" ]; then
   echo "supervisor=${SUPERVISOR}"
   echo "linger=${LINGER:-none}"
   echo "PATH=${UNIT_PATH}"
+  echo "node=${NODE_BIN} (v${NODE_VERSION})"
   [ -n "$AGENT_BIN" ] && echo "agent=${AGENT_BIN}"
   exit 0
 fi
@@ -341,6 +392,7 @@ ACTIVE="$($SYSTEMCTL is-active "$SERVICE" 2>/dev/null || true)"
 MAIN_PID="$($SYSTEMCTL show -p MainPID --value "$SERVICE" 2>/dev/null || true)"
 echo "mode=${MODE} enabled=${ENABLED:-unknown} active=${ACTIVE:-unknown} MainPID=${MAIN_PID:-unknown}"
 echo "PATH=${UNIT_PATH}"
+echo "node=${NODE_BIN} (v${NODE_VERSION})"
 [ -n "$AGENT_BIN" ] && echo "agent=${AGENT_BIN}"
 if grep -q "process.argv.includes('--version')" "$DIR/bridge.mjs" 2>/dev/null; then
   VERSION_LINE="$("$NODE_BIN" "$DIR/bridge.mjs" --version 2>/dev/null || true)"
