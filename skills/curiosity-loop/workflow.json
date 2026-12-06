@@ -1,0 +1,70 @@
+{
+  "schema_version": 2,
+  "skill_name": "curiosity-loop",
+  "version": "1.0.0",
+  "description": "Two-stage proactive research: Stage A selects one question, Stage B researches it independently, an editorial gate publishes or rejects.",
+  "runtimes": [
+    "hermes",
+    "openclaw"
+  ],
+  "entrypoint": "SKILL.md",
+  "default_schedule": {
+    "kind": "daily",
+    "frequency": "daily",
+    "time": "08:00",
+    "weekday": null,
+    "cron": "0 8 * * *",
+    "timezone": "user-local"
+  },
+  "destination": {
+    "primary": "feed",
+    "fallback": "outbox"
+  },
+  "state_dir": ".orbit/workflows/curiosity-loop",
+  "deterministic_components": [
+    "scripts/validate_commission.py"
+  ],
+  "context_discovery": "references/context-discovery.md",
+  "stage_a_contract": "references/stage-a-commission.md",
+  "stage_b_protocol": "references/stage-b-research.md",
+  "editorial_gate": "references/editorial-gate.md",
+  "feedback_contract": "SKILL.md#feedback-and-learning",
+  "abstention_contract": "SKILL.md#abstention-contract",
+  "config_optional": [
+    "focus",
+    "schedule",
+    "destination",
+    "sources",
+    "seeds",
+    "lenses",
+    "context_window_days"
+  ],
+  "requires": {
+    "python": ">=3.10",
+    "network": "required for Stage B research",
+    "fresh_context": "required for Stage B; report isolation failure rather than faking it",
+    "destination_api": "optional; falls back to local outbox"
+  },
+  "tests": "tests/test_validate_commission.py",
+  "workflow_definition_id": "wfdef_curiosity-loop",
+  "legacy_workflow_ids": [
+    "orbit.workflow.curiosity-loop"
+  ],
+  "label": "Curiosity Loop",
+  "catalog": {
+    "workflow": "explore",
+    "label": "Curiosity Loop",
+    "result": "other"
+  },
+  "install": {
+    "runtimes": [
+      "hermes",
+      "openclaw"
+    ],
+    "user_owned_state": [
+      "config.json"
+    ],
+    "state_dir": ".orbit/workflows/curiosity-loop"
+  },
+  "docs": "SKILL.md"
+}

@@ -1,0 +1,66 @@
+{
+  "schema_version": 2,
+  "skill_name": "personal-strategist",
+  "version": "1.0.0",
+  "description": "Daily evidence-led strategy note grounded in the user's own work; one note or an explicit skip.",
+  "runtimes": [
+    "hermes",
+    "openclaw"
+  ],
+  "entrypoint": "SKILL.md",
+  "default_schedule": {
+    "kind": "daily",
+    "frequency": "daily",
+    "time": "07:30",
+    "weekday": null,
+    "cron": "30 7 * * *",
+    "timezone": "user-local"
+  },
+  "destination": {
+    "primary": "feed",
+    "fallback": "outbox"
+  },
+  "state_dir": ".orbit/workflows/personal-strategist",
+  "deterministic_components": [
+    "scripts/citation_gate.py"
+  ],
+  "context_discovery": "references/context-discovery.md",
+  "output_contract": "references/output-contract.md",
+  "feedback_contract": "SKILL.md#feedback",
+  "abstention_contract": "SKILL.md#abstention-contract",
+  "config_optional": [
+    "focus",
+    "schedule",
+    "destination",
+    "sources",
+    "context_window_days",
+    "note_length"
+  ],
+  "requires": {
+    "python": ">=3.10",
+    "network": "optional, for external research",
+    "destination_api": "optional; falls back to local outbox"
+  },
+  "tests": "tests/test_citation_gate.py",
+  "workflow_definition_id": "wfdef_personal-strategist",
+  "legacy_workflow_ids": [
+    "orbit.workflow.personal-strategist"
+  ],
+  "label": "Personal Strategist",
+  "catalog": {
+    "workflow": "explore",
+    "label": "Personal Strategist",
+    "result": "other"
+  },
+  "install": {
+    "runtimes": [
+      "hermes",
+      "openclaw"
+    ],
+    "user_owned_state": [
+      "config.json"
+    ],
+    "state_dir": ".orbit/workflows/personal-strategist"
+  },
+  "docs": "SKILL.md"
+}

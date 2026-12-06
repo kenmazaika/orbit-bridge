@@ -1,0 +1,66 @@
+{
+  "schema_version": 2,
+  "skill_name": "papercut-finder",
+  "version": "1.0.0",
+  "description": "Weekly evidence of recurring, fixable friction in agent sessions, with graceful degradation on insufficient history.",
+  "runtimes": [
+    "hermes",
+    "openclaw"
+  ],
+  "entrypoint": "SKILL.md",
+  "default_schedule": {
+    "kind": "weekly",
+    "frequency": "weekly",
+    "time": "09:00",
+    "weekday": 1,
+    "cron": "0 9 * * 1",
+    "timezone": "user-local"
+  },
+  "destination": {
+    "primary": "inbox",
+    "fallback": "outbox"
+  },
+  "state_dir": ".orbit/workflows/papercut-finder",
+  "deterministic_components": [
+    "scripts/papercut_scan.py"
+  ],
+  "context_discovery": "references/context-discovery.md",
+  "evidence_model": "references/evidence-model.md",
+  "feedback_contract": "SKILL.md#feedback",
+  "abstention_contract": "SKILL.md#abstention-and-graceful-degradation",
+  "config_optional": [
+    "schedule",
+    "destination",
+    "sources",
+    "window_days",
+    "min_sessions"
+  ],
+  "requires": {
+    "python": ">=3.10",
+    "execution_evidence": "session transcripts, job history, or equivalent",
+    "destination_api": "optional; falls back to local outbox",
+    "state": "writable state directory for the registry and card ledger"
+  },
+  "tests": "tests/test_papercut_scan.py",
+  "workflow_definition_id": "wfdef_papercut-finder",
+  "legacy_workflow_ids": [
+    "orbit.workflow.papercut-finder"
+  ],
+  "label": "Papercut Finder",
+  "catalog": {
+    "workflow": "explore",
+    "label": "Papercut Finder",
+    "result": "other"
+  },
+  "install": {
+    "runtimes": [
+      "hermes",
+      "openclaw"
+    ],
+    "user_owned_state": [
+      "config.json"
+    ],
+    "state_dir": ".orbit/workflows/papercut-finder"
+  },
+  "docs": "SKILL.md"
+}

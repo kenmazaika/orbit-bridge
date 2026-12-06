@@ -294,12 +294,36 @@ delivery outcome are the runtime's reports. The observation contract, the
 status → evidence table, the DST rules and exactly what was verified (and what was
 not) are in [docs/native-scheduling.md](docs/native-scheduling.md).
 
-`skills/` ships three starters — `research-brief`, `document-review`, `working-draft` — plus
-`orbit` itself, which teaches the CLI commands. Copy them into your agent's skill directory,
+`skills/` ships the three starter workflows — `research-brief`, `document-review`,
+`working-draft` — plus `orbit` itself, which teaches the CLI commands, and the four
+proactive workflows the Orbit library offers:
+
+| Skill | Version | Default schedule | Destination |
+| --- | --- | --- | --- |
+| `personal-strategist` | 1.0.0 | daily, 07:30 local | Feed |
+| `curiosity-loop` | 1.0.0 | daily, 08:00 local | Feed |
+| `quick-wins` | 1.0.0 | daily, 09:00 local | Inbox |
+| `papercut-finder` | 1.0.0 | weekly, Monday 09:00 local | Inbox |
+
+These four are what Orbit's **enable this workflow** action installs. When the workspace
+enables a workflow, the bridge copies the bundled package out of `skills/` into the agent's
+own skill root (`$HERMES_HOME/skills` or `$OPENCLAW_WORKSPACE/skills`) and then configures
+that runtime's schedule. You do not copy them by hand for that path, and an existing
+installed copy is never overwritten — a local edit belongs to the person who made it.
+
+To install any skill from the bundle yourself, copy it into your agent's skill directory,
 never overwriting a skill you have edited:
 
 ```bash
 for s in skills/*/; do n=$(basename "$s"); [ -e "$DEST/$n" ] || cp -r "$s" "$DEST/"; done
+```
+
+Each package is self-contained (SKILL.md plus `references/`, deterministic `scripts/` and
+its own regression `tests/`). Its content hash is computed over the package tree, so a
+fresh checkout can prove it received exactly the published bytes:
+
+```bash
+node -e "import('./lib/native-schedule.mjs').then(m=>console.log(m.inspectSkill('skills/personal-strategist').contentHash))"
 ```
 
 ## Upgrading an existing install

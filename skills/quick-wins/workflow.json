@@ -1,0 +1,67 @@
+{
+  "schema_version": 2,
+  "skill_name": "quick-wins",
+  "version": "1.0.0",
+  "description": "At most one decision card per calendar day for an opportunity with high impact relative to the human attention it needs.",
+  "runtimes": [
+    "hermes",
+    "openclaw"
+  ],
+  "entrypoint": "SKILL.md",
+  "default_schedule": {
+    "kind": "daily",
+    "frequency": "daily",
+    "time": "09:00",
+    "weekday": null,
+    "cron": "0 9 * * *",
+    "timezone": "user-local"
+  },
+  "destination": {
+    "primary": "inbox",
+    "fallback": "outbox"
+  },
+  "state_dir": ".orbit/workflows/quick-wins",
+  "deterministic_components": [
+    "scripts/quickwins_guard.py"
+  ],
+  "context_discovery": "references/context-discovery.md",
+  "rubric": "references/rubric.md",
+  "dedupe_and_cap": "references/dedupe-and-cap.md",
+  "feedback_contract": "SKILL.md#feedback-and-learning",
+  "abstention_contract": "SKILL.md#abstention-contract",
+  "config_optional": [
+    "focus",
+    "schedule",
+    "destination",
+    "sources",
+    "standing_authorization",
+    "max_recommendations"
+  ],
+  "requires": {
+    "python": ">=3.10",
+    "destination_api": "optional; falls back to local outbox",
+    "state": "writable state directory for the send ledger"
+  },
+  "tests": "tests/test_quickwins_guard.py",
+  "workflow_definition_id": "wfdef_quick-wins",
+  "legacy_workflow_ids": [
+    "orbit.workflow.quick-wins"
+  ],
+  "label": "Quick Wins",
+  "catalog": {
+    "workflow": "explore",
+    "label": "Quick Wins",
+    "result": "other"
+  },
+  "install": {
+    "runtimes": [
+      "hermes",
+      "openclaw"
+    ],
+    "user_owned_state": [
+      "config.json"
+    ],
+    "state_dir": ".orbit/workflows/quick-wins"
+  },
+  "docs": "SKILL.md"
+}
