@@ -1,0 +1,308 @@
+{
+  "format": 1,
+  "source": {
+    "repo": "kenmazaika/orbit-bridge",
+    "path": "agent-payload.mjs",
+    "blobSha1": "13a357234db2deaf10c3b9edfbbfdfacdc51810c"
+  },
+  "generatedBy": "scripts/export-parity-cases.mjs",
+  "note": "The parser in this corpus is authoritative. Vendored byte-for-byte by the hosted edition; regenerate and copy after ANY change to agent-payload.mjs.",
+  "cases": [
+    {
+      "name": "fixture:hermes-diagnostic-and-object.txt",
+      "fixture": "hermes-diagnostic-and-object.txt",
+      "fixtureSha256": "359d291c39da46a9af4a41b56b3f19ad70a8bdcde27e0ed4a9bbad70dc1ee915",
+      "expected": {
+        "reply": "The arithmetic reconciles.",
+        "state": "awaiting_direction"
+      }
+    },
+    {
+      "name": "fixture:hermes-fenced-valid.txt",
+      "fixture": "hermes-fenced-valid.txt",
+      "fixtureSha256": "6013cb8a66114d9d453ca6aa0d757aad5b1f93e07e799849ea795504aae81985",
+      "expected": {
+        "reply": "Two lines.\n\nSecond line.",
+        "plan": {
+          "goal": "g",
+          "steps": []
+        },
+        "state": "awaiting_direction"
+      }
+    },
+    {
+      "name": "fixture:hermes-partial-envelope-with-secret.txt",
+      "fixture": "hermes-partial-envelope-with-secret.txt",
+      "fixtureSha256": "5eef20505c7b057523206e0304bcff7b5dc6c0453fed0386b3b11d77a5ec11b5",
+      "expected": {
+        "reply": "Read the brief and checked it end to end.",
+        "recovered": true
+      }
+    },
+    {
+      "name": "fixture:hermes-prose.txt",
+      "fixture": "hermes-prose.txt",
+      "fixtureSha256": "25f12bc1e5e241542efb6cd235904f71317e12cc6be85aab2a12f12c6a945b80",
+      "expected": {
+        "reply": "The retry double-sends the digest. Check the queue before increasing the backoff."
+      }
+    },
+    {
+      "name": "fixture:j3792e17-openclaw-prose-final.json",
+      "fixture": "j3792e17-openclaw-prose-final.json",
+      "fixtureSha256": "3f79e54c403a6b561fe86cf55f1af35d1f2169ab217f61363a51ff88184ce8b2",
+      "expected": {
+        "reply": "pong"
+      }
+    },
+    {
+      "name": "fixture:obs-01-partial-fenced-envelope.txt",
+      "fixture": "obs-01-partial-fenced-envelope.txt",
+      "fixtureSha256": "439d4e863350381d8001e72938725fd626bd14d37cd2b33113220f825d7555c8",
+      "expected": {
+        "reply": "Read the brief and checked it end to end. The arithmetic reconciles — A 1,140 h, B 750 h, C 390 h = 2,280 h, $39,900; peak flex 24 h = $40,320 — and every dated milestone lands on the stated weekday in 2027, including Easter Mar 28 (Sun) and Mother's Day May 9 (Sun).\n\nOne small thing: a 13-week run starting Mon Mar 1 ends **Sun May 30**, not May 31 (May 31 is a 14th Monday). Either restate the window as Mar 1–May 30 or add the extra day to the hours.\n\nNothing is broken, so the useful next move is to turn the draft into a pack the managers can act on:\n\n1. **Brief v2** — fix the week-boundary wording, tighten the ask in §5.\n2. **Return sheet** — one page per store for the five items due Fri Jan 8.\n3. **Cover note** — short email to A, B, C with the deadline and what \"confirmed\" means.\n\nWhich first — the return sheet, the cover note, or the full v2 pack? I can do all three.",
+        "recovered": true
+      }
+    },
+    {
+      "name": "fixture:obs-02-chat-visible.txt",
+      "fixture": "obs-02-chat-visible.txt",
+      "fixtureSha256": "f59a408037b26b560895ce3975cca8225a8cd22b516b5af351e2f7f46ba12fc1",
+      "expected": {
+        "reply": "Read the brief and checked it end to end. The arithmetic reconciles — A 1,140 h, B 750 h, C 390 h = 2,280 h, $39,900; peak flex 24 h = $40,320 — and every dated milestone lands on the stated weekday in 2027, including Easter Mar 28 (Sun) and Mother's Day May 9 (Sun).\n\nOne small thing: a 13-week run starting Mon Mar 1 ends **Sun May 30**, not May 31 (May 31 is a 14th Monday). Either restate the window as Mar 1–May 30 or add the extra day to the hours.\n\nNothing is broken, so the useful next move is to turn the draft into a pack the managers can act on:\n\n1. **Brief v2** — fix the week-boundary wording, tighten the ask in §5.\n2. **Return sheet** — one page per store for the five items due Fri Jan 8.\n3. **Cover note** — short email to A, B, C with the deadline and what \"confirmed\" means.\n\nWhich first — the return sheet, the cover note, or the full v2 pack? I can do all three.",
+        "recovered": true
+      }
+    },
+    {
+      "name": "fixture:openclaw-diagnostic-prefix.txt",
+      "fixture": "openclaw-diagnostic-prefix.txt",
+      "fixtureSha256": "c7e3ca56941575cc8df3c80e8c353b9275bc778c7166c760934c9c46b146deb6",
+      "expected": {
+        "reply": "Drafted it in the artifact.",
+        "state": "awaiting_feedback"
+      }
+    },
+    {
+      "name": "fixture:openclaw-empty-final.json",
+      "fixture": "openclaw-empty-final.json",
+      "fixtureSha256": "ad5420c21fc5328f3099dd6c5797dc118ab2be5b039a8f520798fc624f475c25",
+      "expected": {
+        "reply": "",
+        "unreadable": true,
+        "reason": "JSON without a readable reply (244 chars)"
+      }
+    },
+    {
+      "name": "fixture:openclaw-gateway-envelope.json",
+      "fixture": "openclaw-gateway-envelope.json",
+      "fixtureSha256": "242cf79311db03b00353791a7f1aac5ac48de513042641aadc7dc37d834f62dd",
+      "expected": {
+        "reply": "Drafted it in the artifact.",
+        "plan": null,
+        "result": {
+          "summary": "Draft saved",
+          "verified": [],
+          "remaining": null
+        },
+        "state": "awaiting_feedback"
+      }
+    },
+    {
+      "name": "fixture:openclaw-markdown-final.json",
+      "fixture": "openclaw-markdown-final.json",
+      "fixtureSha256": "76089e24a44837bacbca6890a3ee0b22b805b813b399c68a5dfb8bf78487959e",
+      "expected": {
+        "reply": "# Pong\n\nA **Markdown** answer, not an Orbit contract.\n\n- ordinary prose survives\n- so do `code spans`\n\nNothing here is a JSON object."
+      }
+    },
+    {
+      "name": "fixture:openclaw-multiple-payloads.json",
+      "fixture": "openclaw-multiple-payloads.json",
+      "fixtureSha256": "abd8fb4e8a9d9377c65deef2f50f41cd73aded4e0bac41a4570bb05cacef6f07",
+      "expected": {
+        "reply": "Final answer: the launch date is March 9, 2027."
+      }
+    },
+    {
+      "name": "fixture:openclaw-ok-envelope.json",
+      "fixture": "openclaw-ok-envelope.json",
+      "fixtureSha256": "45dfe07438810ec67b81545a161969d251d0ea525eaff5e5542ee9b7ed9b51c5",
+      "expected": {
+        "reply": "Drafted it in the artifact.",
+        "plan": null,
+        "interaction": null,
+        "result": {
+          "summary": "Draft saved",
+          "verified": [],
+          "remaining": null
+        },
+        "continue": false,
+        "state": "awaiting_feedback",
+        "artifact": {
+          "title": "Supported versions",
+          "markdown": "# Drop 3.9\n\nReason."
+        }
+      }
+    },
+    {
+      "name": "fixture:openclaw-runtime-error-with-prose-final.json",
+      "fixture": "openclaw-runtime-error-with-prose-final.json",
+      "fixtureSha256": "44dc989a92202527538fa7a50eac995fa02c04ee5acd703381e5e4e8e2d56272",
+      "expected": {
+        "reply": "",
+        "unreadable": true,
+        "runtimeError": true,
+        "reason": "runtime error (JSON without a readable reply (558 chars))"
+      }
+    },
+    {
+      "name": "fixture:openclaw-two-objects.txt",
+      "fixture": "openclaw-two-objects.txt",
+      "fixtureSha256": "4eb1244b76a62b419734883f548a71f06d8df6ca5aa9d8e9c6de8d5d1c185d4d",
+      "expected": {
+        "reply": "Drafted it in the artifact.",
+        "state": "awaiting_feedback"
+      }
+    },
+    {
+      "name": "fixture:real-hermes-json-reply.txt",
+      "fixture": "real-hermes-json-reply.txt",
+      "fixtureSha256": "2aef38ed3e48306a993aaacad549ed3e6a7abe095fadaa36b2d03774cb0324a6",
+      "expected": {
+        "reply": "ready"
+      }
+    },
+    {
+      "name": "fixture:real-hermes-prose.txt",
+      "fixture": "real-hermes-prose.txt",
+      "fixtureSha256": "e51f7cfeb83b29ce33ce069e3d357a4c70a57cb87ab72dd0c17781d88e174483",
+      "expected": {
+        "reply": "`systemctl --user status <unit>` shows the status of a systemd user unit (add `--no-pager` for plain output)."
+      }
+    },
+    {
+      "name": "fixture:real-openclaw-error-envelope.json",
+      "fixture": "real-openclaw-error-envelope.json",
+      "fixtureSha256": "61c3d17e0f0cebcbf613655158a1584c77c5ec65c3dd19090a5ee45b25424f54",
+      "expected": {
+        "reply": "",
+        "unreadable": true,
+        "runtimeError": true,
+        "reason": "runtime error (JSON without a readable reply (430 chars))"
+      }
+    },
+    {
+      "name": "fixture:real-openclaw-exec-envelope.json",
+      "fixture": "real-openclaw-exec-envelope.json",
+      "fixtureSha256": "06dc39d5f7d035290c1528df0cb916bba2c78b5059b5db717e33744894f6a333",
+      "expected": {
+        "reply": "ready"
+      }
+    },
+    {
+      "name": "fixture:real-openclaw-gateway-envelope.json",
+      "fixture": "real-openclaw-gateway-envelope.json",
+      "fixtureSha256": "91ff5bd6d2d7f4356a1a4d8b84e1b663a8b7b15257cbf880d7f4b75c78931b5a",
+      "expected": {
+        "reply": "ready"
+      }
+    },
+    {
+      "name": "fixture:real-openclaw-malformed-final-envelope.json",
+      "fixture": "real-openclaw-malformed-final-envelope.json",
+      "fixtureSha256": "0cd1be8eefe9d526b9cb1f944a23cce12a48d06fef81ecbb1ccf7c937d96dc7c",
+      "expected": {
+        "reply": "Plan is ready — it's a three-sentence explanation, so one short pass and no tools.",
+        "recovered": true
+      }
+    },
+    {
+      "name": "inline:empty-output",
+      "input": "   \n\t ",
+      "expected": {
+        "reply": "",
+        "unreadable": true,
+        "reason": "empty output"
+      }
+    },
+    {
+      "name": "inline:contract-without-a-reply",
+      "input": "{\"artifact\":{\"title\":\"t\",\"markdown\":\"m\"}}",
+      "expected": {
+        "reply": "",
+        "unreadable": true,
+        "reason": "JSON without a readable reply (41 chars)"
+      }
+    },
+    {
+      "name": "inline:reply-containing-braces-and-backticks",
+      "input": "{\"reply\":\"Use `{\\\"reply\\\":\\\"x\\\"}` as the shape, then call ```npm test```.\",\"state\":\"awaiting_feedback\"}",
+      "expected": {
+        "reply": "Use `{\"reply\":\"x\"}` as the shape, then call ```npm test```.",
+        "state": "awaiting_feedback"
+      }
+    },
+    {
+      "name": "inline:unterminated-reply",
+      "input": "{\"reply\":\"The numbers reconcile and the date is a Tuesday, but the object",
+      "expected": {
+        "reply": "The numbers reconcile and the date is a Tuesday, but the object\n\n_[The agent's reply was cut off mid-message.]_",
+        "recovered": true
+      }
+    },
+    {
+      "name": "inline:complete-artifact-in-an-unclosed-object",
+      "input": "{\"reply\":\"Drafted it — saved in the artifact.\",\"artifact\":{\"title\":\"Brief\",\"markdown\":\"# Brief\\n\\nThe whole text.\"}",
+      "expected": {
+        "reply": "Drafted it — saved in the artifact.",
+        "recovered": true,
+        "artifact": {
+          "title": "Brief",
+          "markdown": "# Brief\n\nThe whole text."
+        }
+      }
+    },
+    {
+      "name": "inline:truncated-artifact-in-an-unclosed-object",
+      "input": "{\"reply\":\"Drafted it — saved in the artifact.\",\"artifact\":{\"title\":\"Brief\",\"markdown\":\"# Brief\\n\\nThe whol",
+      "expected": {
+        "reply": "Drafted it — saved in the artifact.",
+        "recovered": true
+      }
+    },
+    {
+      "name": "inline:bare-prose-is-an-answer",
+      "input": "The deploy is healthy. Nothing else is needed from you.",
+      "expected": {
+        "reply": "The deploy is healthy. Nothing else is needed from you."
+      }
+    },
+    {
+      "name": "inline:prose-quoting-the-contract-in-inline-code",
+      "input": "{\"ok\":true,\"status\":\"ok\",\"final\":\"Use `{\\\"reply\\\":\\\"x\\\"}` when the prompt asks for JSON.\",\"payloads\":[{\"text\":\"Use `{\\\"reply\\\":\\\"x\\\"}` when the prompt asks for JSON.\"}]}",
+      "expected": {
+        "reply": "Use `{\"reply\":\"x\"}` when the prompt asks for JSON."
+      }
+    },
+    {
+      "name": "inline:prefaced-fenced-contract-in-an-envelope",
+      "input": "{\"ok\":true,\"status\":\"ok\",\"final\":\"Here is the object:\\n```json\\n{\\\"reply\\\":\\\"Drafted.\\\",\\\"plan\\\":{\\\"goal\\\":\\\"g\\\"}}\\n```\",\"payloads\":[{\"text\":\"Here is the object:\\n```json\\n{\\\"reply\\\":\\\"Drafted.\\\",\\\"plan\\\":{\\\"goal\\\":\\\"g\\\"}}\\n```\"}]}",
+      "expected": {
+        "reply": "Drafted.",
+        "plan": {
+          "goal": "g"
+        }
+      }
+    },
+    {
+      "name": "inline:runtime-error-envelope-with-a-prose-final",
+      "input": "{\"ok\":false,\"status\":\"error\",\"error\":{\"message\":\"provider failed: 401 api.openai.com/v1/responses cf-ray=abc123\"},\"final\":\"provider failed: 401 api.openai.com/v1/responses cf-ray=abc123\",\"payloads\":[{\"text\":\"provider failed: 401 api.openai.com/v1/responses cf-ray=abc123\"}]}",
+      "expected": {
+        "reply": "",
+        "unreadable": true,
+        "runtimeError": true,
+        "reason": "runtime error (JSON without a readable reply (274 chars))"
+      }
+    }
+  ]
+}

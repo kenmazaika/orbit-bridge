@@ -57,3 +57,20 @@ Each class is pinned by a fixture in [`fixtures/`](../fixtures/README.md) and a 
 [`tests/agent-workspace.test.mjs`](../tests/agent-workspace.test.mjs). The regression that
 motivated this contract — ordinary prose `pong` inside a valid OpenClaw envelope producing
 an empty reply and exit 1 — is `fixtures/j3792e17-openclaw-prose-final.json`.
+
+## Parity corpus (the wire contract, executable)
+
+[`parity/cases.json`](../parity/cases.json) is the machine-readable form of this document:
+31 cases, each an input plus the exact object `agentPayload()` must return. The corpus pins
+the parser's git blob SHA-1, so editing `agent-payload.mjs` without regenerating it fails
+`tests/parity-corpus.test.mjs`.
+
+The hosted edition (`orbit-cloud/bin/agent-payload.mjs`) vendors this parser **byte-for-byte**.
+Its copy of the corpus lives at `orbit-cloud/tests/fixtures/bridge-parity/cases.json`; its
+`tests/bridge-parity.test.mjs` pins the same blob and cases, and `npm run check:parity` in that
+repo compares both checkouts live. A parser change is not complete until the corpus is
+regenerated and copied to the hosted edition.
+
+```
+node scripts/export-parity-cases.mjs   # regenerate after ANY parser or fixture change
+```
