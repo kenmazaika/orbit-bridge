@@ -1,7 +1,7 @@
 ---
 name: personal-strategist
 description: Daily evidence-led strategy note from your own work.
-version: 1.0.0
+version: 1.1.0
 author: Orbit
 license: MIT
 metadata:
@@ -9,7 +9,7 @@ metadata:
     tags: [workflow, proactive, strategy, feed, research]
     workflow_id: wfdef_personal-strategist
   orbit:
-    version: 1.0.0
+    version: 1.1.0
     workflow: explore
     label: Personal Strategist
     result: other
@@ -232,19 +232,32 @@ python3 scripts/citation_gate.py \
     {
       "quote": "<verbatim from a stage-1 source>",
       "source_file": "records.md",
-      "record_id": "## 3. INTENT"
+      "record_id": "## 3. INTENT",
+      "doi": "10.1038/nature14539",
+      "work_title": "Deep learning",
+      "work_authors": ["LeCun"]
     }
   ]
 }
 ```
 
+`doi` (or `source_url`) is the locator of the external work the citation relies on; `work_title` (and
+optionally `work_authors`) is how the draft describes that work. The gate resolves the locator and checks
+that the work that resolves is the work the draft says it cited. Every external URL in the body must be one
+of these declared locators — an unchecked link cannot reach the reader.
+
 See `references/output-contract.md` for the full citation and output contract. The gate checks quote
-verbatim, source resolution, record **or enclosing section** locator, numerals, quote-in-body, and an
-external URL. It cannot check the one-sentence gap, novelty, or quality; do not describe it as doing so.
+verbatim, source resolution, record **or enclosing section** locator, numerals, quote-in-body, that every
+body URL is a declared locator, that each locator resolves (a 404 is a rejection), and that the resolved
+title/author match the cited work. It cannot check the one-sentence gap, novelty, or quality, and it cannot
+check whether body prose characterises the paper correctly; do not describe it as doing so.
 
 If the gate rejects: do not publish. Fix the citation once and re-run. If it still rejects, write
-`04-skip.md` with the gate result and stop. Never bypass the gate, and never publish with the gate
-unavailable.
+`04-skip.md` with the gate result and stop. If the gate **holds** (exit 3 — the locator could not be resolved
+at gate time and is not cached), do not publish either: write `04-held.md` with the gate JSON and the reason,
+so the finding stays held rather than becoming a published claim. A held citation is retried on a later run,
+or replaced. Offline runs use the resolution cache; with no cache, the result is a hold. Never bypass the
+gate, never strip the locator to force a pass, and never publish with the gate unavailable.
 
 ### 6. Publish or abstain
 
@@ -270,7 +283,7 @@ Then write `05-decision.md`:
 - Reason: <one line>
 - Slug: <slug>
 - Destination id: <id or none>
-- Gate: PASS | N/A | REJECT (<reason>)
+- Gate: PASS | N/A | REJECT (<reason>) | HOLD (<unresolved locator>)
 ```
 
 Update the seen ledger and `last-run.json`.
@@ -295,6 +308,8 @@ Write `04-skip.md` and record the decision when:
 - the winner is a substantive duplicate of a recent note or an unresolved recommendation;
 - context is sparse and the workflow cannot form a grounded question;
 - the citation gate rejects after one rework;
+- the citation gate holds an external source it cannot verify; the held reason is recorded and the note is
+  not published;
 - the destination is unavailable after one retry.
 
 The skip record names the reason, the closest candidate and score, the coverage, and the gate result. Do
@@ -356,6 +371,9 @@ engagement.
   grounded candidate, and name the gap in the note's uncertainty section.
 - **The gate script is missing or errors** → fail closed: no publish. Record `gate unavailable` in the
   skip record.
+- **The gate holds a locator** → fail closed: no publish. Record the held reason, retry on a later run when
+  the locator resolves (the resolution cache keeps verified locators usable offline), or replace the
+  citation. Never remove the locator to make the gate pass.
 - **The destination read-back fails** → treat the item as unpublished; do not announce success; record it.
 - **The run dies mid-way** → the next run reads the state, sees any unresolved intent, and reconciles
   before publishing. Never publish twice.
@@ -363,7 +381,7 @@ engagement.
 
 ## Versioning and installation
 
-- Package version: `1.0.0`. Workflow id: `wfdef_personal-strategist` (legacy alias `orbit.workflow.personal-strategist`).
+- Package version: `1.1.0`. Workflow id: `wfdef_personal-strategist` (legacy alias `orbit.workflow.personal-strategist`).
 - `workflow.json` carries the stable id, version, schedule, destination, and deterministic components.
 - Installation, upgrade, schedule idempotency, and distribution are owned by the packaging workflow. This
   skill never writes a scheduler entry itself.
@@ -384,5 +402,7 @@ engagement.
 - `references/rubric.md` — the five-dimension gate and automatic fails.
 - `references/output-contract.md` — note, citation, and destination contracts in detail.
 - `references/examples.md` — representative published note, skip record, and gate result.
-- `scripts/citation_gate.py` — the deterministic pre-publication gate.
-- `tests/test_citation_gate.py` — the gate's regression suite.
+- `scripts/citation_gate.py` — the deterministic pre-publication gate (local quote checks plus external
+  locator existence/identity resolution, with a cache and an explicit hold state).
+- `tests/test_citation_gate.py` — the gate's regression suite (29 cases; resolution runs against a local
+  stub resolver, no network).

@@ -45,7 +45,12 @@ A draft is a JSON object:
     {
       "quote": "<verbatim from a stage-1 source>",
       "source_file": "records.md",
-      "record_id": "## 3. INTENT"
+      "record_id": "## 3. INTENT",
+      "doi": "10.1038/nature14539",
+      "source_url": "https://doi.org/10.1038/nature14539",
+      "work_title": "Deep learning",
+      "work_authors": ["LeCun"],
+      "work_year": 2015
     }
   ]
 }
@@ -60,7 +65,19 @@ Rules:
   the tighter rule produced false negatives on section-level citations.
 - Every numeral in `novelty_claim` must appear in a cited record or quote.
 - The quote must appear in the note body.
-- The body must contain at least one external `http(s)` URL.
+- The body must contain at least one external `http(s)` URL, and **every** external URL in the body must be
+  the `doi` or `source_url` of a citation. A link the gate has not checked cannot reach the reader.
+- A citation that relies on an external work declares a locator (`doi` and/or `source_url`) and the identity
+  of that work (`work_title`, plus `work_authors` when known). The gate resolves the locator and compares the
+  resolved title — and the first declared author, when the source exposes authors — with what the draft says
+  it cited. A citation with a locator but no `work_title` is rejected.
+- Every distinct declared locator is resolved. A DOI and its own `doi.org` URL count as one locator; a second,
+  different URL must also be live, so no dead link reaches the reader.
+- A locator that resolves to nothing (HTTP 404/410) is rejected. A locator that resolves to a different work
+  is rejected. A locator that cannot be resolved at all (offline with no cache, timeout, rate limit, upstream
+  error, unreadable metadata) holds the draft: it is not published and the reason is recorded.
+- Citations of only the user's local records may omit a locator, but then the body may not link any external
+  URL through them.
 
 Derived files (the research dossier, analysis notes) are **not citable**. Pass them with `--derived`.
 
@@ -73,7 +90,16 @@ python3 scripts/citation_gate.py \
   --derived context/analysis.md
 ```
 
-Exit codes: `0` pass or skip, `1` reject, `2` bad input.
+Exit codes: `0` pass or skip, `1` reject, `2` bad input, `3` hold (an external source could not be
+verified).
+
+Resolution is polite and cached:
+
+- one request at a time, at least 0.5 s apart (`--min-interval`), named User-Agent, `Retry-After` honoured
+  on 429, bounded retries;
+- outcomes are cached for 30 days (resolved), 24 hours (404/410) and 1 hour (unresolved) under
+  `~/.cache/orbit-citation-gate` (`--cache-dir`, `--no-cache`);
+- `--offline` never contacts the network: cached outcomes still count, everything else holds.
 
 On reject:
 
@@ -81,9 +107,17 @@ On reject:
 2. re-run the gate;
 3. if it still rejects, write `04-skip.md` with the gate JSON and stop.
 
+On hold:
+
+1. do not publish;
+2. write `04-held.md` with the gate JSON, the held locator and the reason;
+3. retry on a later run when the locator resolves, or replace the citation;
+4. never delete the locator to make the gate pass.
+
 Never publish with the gate unavailable, never edit the gate to fit a draft, and never describe the gate as
-checking novelty or the one-sentence gap. It checks citations, numerals, quote placement, and the external
-URL. Those are the only claims it can defend.
+checking novelty or the one-sentence gap. It checks citations, numerals, quote placement, body-URL coverage,
+locator existence and locator identity. Those are the only claims it can defend. It cannot check whether the
+body prose characterises the cited work correctly.
 
 ## 4. Destination adapter
 
@@ -129,7 +163,7 @@ Every run writes `05-decision.md`, including skips:
 - Reason: <one line>
 - Slug: <slug>
 - Destination id: <id or none>
-- Gate: PASS | N/A | REJECT (<reason>)
+- Gate: PASS | N/A | REJECT (<reason>) | HOLD (<unresolved locator>)
 - Material hash: <hash>
 ```
 
@@ -144,7 +178,7 @@ Every run also appends one row to `runs.jsonl` and updates `last-run.json`.
 - Closest candidate: <question>
 - Score: <n>/25 (<failed dimensions>)
 - Coverage: <rich | moderate | sparse; missing sources>
-- Gate: <PASS | N/A | REJECT and why>
+- Gate: <PASS | N/A | REJECT | HOLD and why>
 - Next check: <what new evidence would justify a run>
 ```
 
