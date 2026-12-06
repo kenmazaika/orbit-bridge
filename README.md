@@ -164,11 +164,13 @@ being alive or an HTTP 200:
 records the boot identity it is running under (`/proc/sys/kernel/random/boot_id` on
 Linux, `kern.boottime` on macOS) and compares it on the next start; a different identity
 means the machine rebooted and the service came back. A unit file, an enabled unit and
-lingering are installation facts and are never treated as proof of survival. A managed
-service whose reboot survival has not been observed is described as *installed; reboot
-not verified*, not as durable. A `nohup` process reports `install: "manual"` and is never
-called durable. The observation starts with the first run of this bridge: a reboot that
-happened before it recorded an identity cannot be verified retroactively.
+lingering are installation facts and are never treated as proof of survival. A hand-run
+`bridge.mjs --check` reads this evidence but never advances it: only a bridge start (the
+service) can record a boot boundary. A managed service whose reboot survival has not been
+observed is described as *installed; reboot not verified*, not as durable. A `nohup`
+process reports `install: "manual"` and is never called durable. The observation starts
+with the first run of this bridge: a reboot that happened before it recorded an identity
+cannot be verified retroactively.
 
 Run the same round trip without starting the poller:
 

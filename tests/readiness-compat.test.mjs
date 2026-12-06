@@ -111,6 +111,43 @@ test('a boot boundary observed by an earlier run reaches the real readiness POST
   const statePath = join(mkdtempSync(join(tmpdir(), 'orbit-compat-boot-')), 'boot.json');
   writeFileSync(statePath, JSON.stringify({ boot_id: 'linux:previous-boot', reboot_verified: false }) + '\n');
   const worker = await sharedWorker({ readinessStatus: 200 });
+  const child = spawn(process.execPath, [BRIDGE], {
+    env: bridgeEnv({
+      ORBIT_BASE: worker.origin,
+      ORBIT_BRIDGE_BOOT_STATE: statePath,
+      ORBIT_BRIDGE_INSTALL: 'service',
+      ORBIT_BRIDGE_SUPERVISOR: 'systemd-user',
+      ORBIT_BRIDGE_LINGER: '1',
+      ORBIT_BRIDGE_REBOOT_VERIFIED: '0',
+      ORBIT_BRIDGE_INTERVAL_MS: '250',
+    }),
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
+  let stderr = '';
+  child.stderr.on('data', (d) => { stderr += String(d); });
+  try {
+    const deadline = Date.now() + 10_000;
+    while (!worker.reports.length && Date.now() < deadline && child.exitCode === null) {
+      await new Promise((resolve) => setTimeout(resolve, 100));
+    }
+    assert.equal(worker.reports.length, 1, `the bridge posted readiness (stderr: ${stderr})`);
+    assert.equal(worker.reports[0].install_detail.reboot_verified, true,
+      'the real supervised start compared identities and reported the boot it crossed');
+    assert.equal(JSON.parse(readFileSync(statePath, 'utf8')).reboot_verified, true);
+  } finally {
+    child.kill('SIGTERM');
+    await new Promise((resolve) => child.on('exit', resolve));
+    await worker.close();
+  }
+});
+
+test('a hand-run --check cannot promote a boot it did not supervise', async (t) => {
+  let bootId = null;
+  try { bootId = readFileSync('/proc/sys/kernel/random/boot_id', 'utf8').trim(); } catch { /* not linux */ }
+  if (!bootId) return t.skip('this platform has no /proc boot identity');
+  const statePath = join(mkdtempSync(join(tmpdir(), 'orbit-compat-boot-')), 'boot.json');
+  writeFileSync(statePath, JSON.stringify({ boot_id: 'linux:previous-boot', reboot_verified: false }) + '\n');
+  const worker = await sharedWorker({ readinessStatus: 200 });
   try {
     await run(process.execPath, [BRIDGE, '--check'], {
       env: bridgeEnv({
@@ -124,9 +161,11 @@ test('a boot boundary observed by an earlier run reaches the real readiness POST
       timeout: 60_000,
     });
     assert.equal(worker.reports.length, 1);
-    assert.equal(worker.reports[0].install_detail.reboot_verified, true,
-      'the real process start compared identities and reported the boot it crossed');
-    assert.equal(JSON.parse(readFileSync(statePath, 'utf8')).reboot_verified, true);
+    assert.equal(worker.reports[0].install_detail.reboot_verified, false,
+      'a diagnostic check is not the service coming back');
+    const kept = JSON.parse(readFileSync(statePath, 'utf8'));
+    assert.equal(kept.boot_id, 'linux:previous-boot', 'the check did not advance the evidence');
+    assert.equal(kept.reboot_verified, false);
   } finally {
     await worker.close();
   }

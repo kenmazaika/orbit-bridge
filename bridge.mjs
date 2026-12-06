@@ -517,7 +517,7 @@ function bootStatePath() {
  * and `null` when the platform cannot answer at all.
  */
 export function observeBootStart({
-  identity = bootIdentity(), statePath = bootStatePath(), now = Date.now(),
+  identity = bootIdentity(), statePath = bootStatePath(), now = Date.now(), record = true,
 } = {}) {
   let previous = null;
   try { previous = JSON.parse(readFileSync(statePath, 'utf8')); } catch { /* first run */ }
@@ -525,19 +525,27 @@ export function observeBootStart({
   const crossed = Boolean(identity && previousId && identity !== previousId);
   const observedBefore = previous?.reboot_verified === true;
   const bootId = identity || previousId || null;
-  const evidence = crossed ? 'boot_id_changed' : observedBefore ? 'observed_previously' : null;
-  try {
-    mkdirSync(dirname(statePath), { recursive: true });
-    writeFileSync(statePath, JSON.stringify({
-      boot_id: bootId,
-      first_seen_at: observedBefore && previous?.first_seen_at ? previous.first_seen_at : new Date(now).toISOString(),
-      reboot_verified: crossed || observedBefore,
-      evidence,
-      observed_at: crossed ? new Date(now).toISOString() : (previous?.observed_at ?? null),
-    }, null, 2) + '\n', { mode: 0o600 });
-  } catch { /* an unwritable state file must not take readiness down */ }
+  // A diagnostic run (`--check`) may read the evidence but must not advance it. The claim
+  // is "the supervised bridge came back after a boot"; a hand-run check after a reboot is
+  // not that, and treating it as one would let a stopped service report durable.
+  const verified = record ? (crossed || observedBefore) : observedBefore;
+  const evidence = crossed
+    ? (record ? 'boot_id_changed' : 'boot_changed_unobserved')
+    : observedBefore ? 'observed_previously' : null;
+  if (record) {
+    try {
+      mkdirSync(dirname(statePath), { recursive: true });
+      writeFileSync(statePath, JSON.stringify({
+        boot_id: bootId,
+        first_seen_at: observedBefore && previous?.first_seen_at ? previous.first_seen_at : new Date(now).toISOString(),
+        reboot_verified: crossed || observedBefore,
+        evidence,
+        observed_at: crossed ? new Date(now).toISOString() : (previous?.observed_at ?? null),
+      }, null, 2) + '\n', { mode: 0o600 });
+    } catch { /* an unwritable state file must not take readiness down */ }
+  }
   return {
-    reboot_verified: crossed || observedBefore ? true : (bootId ? false : null),
+    reboot_verified: verified ? true : (bootId ? false : null),
     evidence, boot_id: bootId, previous_boot_id: previousId,
   };
 }
@@ -554,7 +562,8 @@ export function installInfo() {
     || (underSystemd ? 'systemd' : underLaunchd ? 'launchd' : 'none');
   // Only a supervised service can be reboot-durable, so only there is a boot boundary
   // evidence about this installation. A manual process has no unit to come back.
-  const observed = install === 'service' ? observeBootStart() : null;
+  // `--check` is a diagnostic: it reads the recorded evidence but cannot promote it.
+  const observed = install === 'service' ? observeBootStart({ record: !CHECK_ONLY }) : null;
   const declaredBoot = truthyEnv('ORBIT_BRIDGE_REBOOT_VERIFIED');
   // An observation beats the installer's legacy `=0`; an explicit `=1` is still
   // accepted only as a manual assertion, never inferred from the installation.

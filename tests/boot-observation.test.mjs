@@ -41,6 +41,16 @@ test('a changed boot identity is a real boot boundary', () => {
   assert.ok(recorded(path).observed_at, 'the observation is dated');
 });
 
+test('a diagnostic check cannot promote a boot boundary it did not record', () => {
+  const path = statePath();
+  bridge.observeBootStart({ identity: 'linux:boot-a', statePath: path });
+  const check = bridge.observeBootStart({ identity: 'linux:boot-b', statePath: path, record: false });
+  assert.equal(check.reboot_verified, false, 'a hand-run check is not the supervised start');
+  assert.equal(check.evidence, 'boot_changed_unobserved');
+  assert.equal(recorded(path).boot_id, 'linux:boot-a', 'the evidence file is not advanced');
+  assert.equal(recorded(path).reboot_verified, false);
+});
+
 test('a restart inside the same boot is not a reboot', () => {
   const path = statePath();
   bridge.observeBootStart({ identity: 'linux:boot-a', statePath: path });
