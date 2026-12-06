@@ -7,28 +7,38 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
-import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join, dirname } from 'node:path';
+import { join, dirname, basename } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { execFile, spawn } from 'node:child_process';
 import { promisify } from 'node:util';
+import { cleanRoomEnv } from '../lib/clean-room.mjs';
 
 const run = promisify(execFile);
 const HERE = dirname(fileURLToPath(import.meta.url));
 const BRIDGE = join(HERE, '..', 'bridge.mjs');
 
 function bridgeEnv(extra = {}) {
-  const home = mkdtempSync(join(tmpdir(), 'orbit-compat-home-'));
-  return {
-    PATH: process.env.PATH,
-    HOME: home,
-    XDG_CACHE_HOME: mkdtempSync(join(tmpdir(), 'orbit-compat-cache-')),
-    ORBIT_BRIDGE_BOOT_STATE: join(mkdtempSync(join(tmpdir(), 'orbit-compat-boot-')), 'boot.json'),
-    ORBIT_ARTIFACT_BRIDGE_TOKEN: 'test-token',
-    ORBIT_AGENT_CMD: `${process.execPath} -e "process.stdout.write(JSON.stringify({reply:'ready'}))"`,
-    ...extra,
-  };
+  // A disposable HOME alone is not isolation: since the clean-room guard landed,
+  // a run with a replaced HOME must declare a root and keep every runtime path
+  // inside it. Build that tree explicitly instead of inheriting the operator's.
+  const root = mkdtempSync(join(tmpdir(), 'orbit-compat-room-'));
+  const home = join(root, 'home');
+  mkdirSync(home, { recursive: true });
+  mkdirSync(join(root, 'tmp'), { recursive: true });
+  return cleanRoomEnv({
+    root,
+    home,
+    identity: `compat-${basename(root)}@cleanroom.invalid`,
+    env: process.env,
+    overrides: {
+      ORBIT_ARTIFACT_BRIDGE_TOKEN: 'test-token',
+      ORBIT_AGENT_CMD: `${process.execPath} -e "process.stdout.write(JSON.stringify({reply:'ready'}))"`,
+      ORBIT_BRIDGE_BOOT_STATE: join(home, '.local', 'state', 'orbit-bridge', 'boot.json'),
+      ...extra,
+    },
+  });
 }
 
 // Shaped like the shared core worker before readiness moved into it: every known
