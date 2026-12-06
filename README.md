@@ -264,6 +264,23 @@ Check what it would publish without syncing anything:
 node scripts/orbit-workflow-catalog.mjs
 ```
 
+### Recurring workflows (native scheduling)
+
+Enabling a workflow does not give Orbit a timer: Orbit asks the bridge to install
+the skill and configure the runtime's own schedule (`openclaw cron`, `hermes cron`),
+then reports what that runtime says — including when it cannot say anything.
+
+```bash
+node bin/orbit-workflow.mjs verify    --spec spec.json --runtime hermes
+node bin/orbit-workflow.mjs reconcile --spec spec.json --repair
+```
+
+Identity is the installation marker, never a name, so unrelated schedules are never
+touched; installs are idempotent and self-healing; next run, last status and
+delivery outcome are the runtime's reports. The observation contract, the
+status → evidence table, the DST rules and exactly what was verified (and what was
+not) are in [docs/native-scheduling.md](docs/native-scheduling.md).
+
 `skills/` ships three starters — `research-brief`, `document-review`, `working-draft` — plus
 `orbit` itself, which teaches the CLI commands. Copy them into your agent's skill directory,
 never overwriting a skill you have edited:

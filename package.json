@@ -7,13 +7,15 @@
   "license": "Apache-2.0",
   "bin": {
     "orbit-bridge": "./bridge.mjs",
-    "orbit-clean-room": "./bin/orbit-clean-room.mjs"
+    "orbit-clean-room": "./bin/orbit-clean-room.mjs",
+    "orbit-workflow": "./bin/orbit-workflow.mjs"
   },
   "engines": {
     "node": ">=20"
   },
   "scripts": {
     "test": "node --test tests/*.test.mjs",
+    "test:native": "node --test tests/native-schedule.test.mjs tests/native-hermes-live.test.mjs",
     "check": "node --check bridge.mjs"
   }
 }

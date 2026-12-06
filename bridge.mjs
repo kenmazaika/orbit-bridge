@@ -16,6 +16,7 @@ import { fileURLToPath } from 'node:url';
 import { discoverWorkflows } from './scripts/orbit-workflow-catalog.mjs';
 import { agentPayload, redactSecrets, saveRawOutput } from './agent-payload.mjs';
 import { CleanRoomRefused, adapterIsolationViolations } from './lib/clean-room.mjs';
+import { adapterFor, inferRuntime, RuntimeUnavailable } from './lib/native-schedule.mjs';
 
 /**
  * ORBIT_BASE is the Orbit *origin*: that is what the README and the setup instruction
@@ -1131,6 +1132,13 @@ const handlers = {
   'artifact.masthead': mastheadAction,
   'artifact.publish': publishAction,
   'inbox.decision': inboxAction,
+  'workflow.install': workflowAction,
+  'workflow.update': workflowAction,
+  'workflow.reconcile': workflowAction,
+  'workflow.pause': workflowAction,
+  'workflow.resume': workflowAction,
+  'workflow.remove': workflowAction,
+  'workflow.run': workflowAction,
 };
 
 async function workAction(a, token) {
@@ -1357,6 +1365,84 @@ async function publishAction(a, token) {
     status: 'published', revisionId: a.base?.id, detail: { reply: out.reply, url: out.publication.url },
   });
   await call(`/agent/actions/${enc(a.id)}/complete`, 'POST', { reply: out.reply || '', token });
+}
+
+// Native workflow scheduling. The adapter (lib/native-schedule.mjs) owns the
+// runtime's scheduler; this handler only translates one claimed action into one
+// idempotent operation and reports the runtime's own observation back to Orbit.
+function workflowSpec(a) {
+  const p = a.input && typeof a.input === 'object' ? a.input : {};
+  const def = p.definition && typeof p.definition === 'object' ? p.definition : {};
+  const schedule = p.schedule && typeof p.schedule === 'object' ? p.schedule : {};
+  const desired = p.desired && typeof p.desired === 'object' ? p.desired : {};
+  return {
+    installationId: String(p.installationId || a.workflow_installation_id || ''),
+    skill: String(def.skill || ''),
+    label: String(def.label || def.skill || 'Workflow'),
+    prompt: String(def.prompt || ''),
+    cron: String(schedule.cron || ''),
+    timezone: String(desired.timezone || schedule.timezone || ''),
+    paused: Boolean(desired.paused),
+  };
+}
+
+async function workflowAction(a, token) {
+  const spec = workflowSpec(a);
+  if (!spec.installationId) throw new Error('workflow_installation_id_missing');
+  if (!spec.skill) throw new Error('workflow_skill_missing');
+  const adapter = adapterFor(inferRuntime());
+  let reply = '';
+
+  try {
+    if (a.action === 'workflow.remove') {
+      const res = await adapter.remove(spec.installationId);
+      reply = res.alreadyGone
+        ? 'No matching native schedule was present; nothing unrelated was touched.'
+        : 'Removed the native schedule this workflow installed.';
+    } else if (a.action === 'workflow.pause' || a.action === 'workflow.resume') {
+      const enabled = a.action === 'workflow.resume';
+      const res = await adapter.setEnabled(spec.installationId, enabled);
+      if (!res.ok) throw new Error('workflow_not_installed');
+      reply = enabled ? 'Resumed the native schedule.' : 'Paused the native schedule.';
+    } else if (a.action === 'workflow.run') {
+      const res = await adapter.runNow(spec.installationId);
+      if (!res.ok) throw new Error('workflow_not_installed');
+      await call(`/agent/actions/${enc(a.id)}/complete`, 'POST', { reply: 'Triggered one run now.', token });
+      return;
+    } else {
+      // install | update | reconcile are all "make the native state match this
+      // desired configuration". ensure() edits its own job, so a retry cannot
+      // create a second schedule.
+      if (!spec.cron || !spec.timezone) throw new Error('workflow_schedule_missing');
+      const res = await adapter.ensure({ ...spec, paused: spec.paused });
+      if (res.skillMissing) {
+        reply = `The ${spec.skill} skill is not installed, so no schedule was created.`;
+      } else if (a.action === 'workflow.update') {
+        reply = 'Updated the native schedule in place.';
+      } else {
+        reply = 'Installed the skill and native schedule.';
+      }
+    }
+  } catch (err) {
+    // The runtime could not be asked (gateway down, credential rejected). Report
+    // the failure to observe honestly, so the product says "scheduler
+    // unreachable" instead of pretending the schedule is missing — then fail the
+    // action so it is retried rather than silently dropped.
+    if (err instanceof RuntimeUnavailable) {
+      try {
+        const observed = await adapter.verify({ installationId: spec.installationId, skill: spec.skill });
+        await call(`/workflow-installations/${enc(spec.installationId)}/verify`, 'POST', observed);
+      } catch { /* the bridge's own reporting path may be down too; the action still fails */ }
+      throw new Error(`${err.code}: ${err.message}`);
+    }
+    throw err;
+  }
+
+  // Report what the runtime actually contains. This is the only path that can
+  // make a workflow active in Orbit.
+  const observed = await adapter.verify({ installationId: spec.installationId, skill: spec.skill });
+  await call(`/workflow-installations/${enc(spec.installationId)}/verify`, 'POST', observed);
+  await call(`/agent/actions/${enc(a.id)}/complete`, 'POST', { reply, token });
 }
 
 async function processAction(a) {
