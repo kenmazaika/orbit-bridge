@@ -6,10 +6,10 @@
 // workflows: if a package is missing here, the enable action reports "skill is not
 // installed" and no normal user can get the workflow onto their agent.
 //
-// The hashes below are the published identity of the 1.0.0 packages (canonical
-// CONTRACTS.md §6.4 hash). Pinning them here means a shipped file cannot drift
-// silently: a changed byte in a skill fails this test until the version and the
-// pinned hash are updated together.
+// The hashes below are the published identity of the 1.1.0 packages (canonical
+// CONTRACTS.md §6.4 hash). Only a read-back at the product destination may record
+// delivered-to-feed / delivered-to-inbox; see tests/workflow-delivery.test.mjs for the
+// state machine that made 1.1.0 necessary (Day 2 D4/D10).
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
@@ -20,10 +20,10 @@ const { inspectSkill, installSkillIfMissing, skillContentHash } = await import('
 const { discoverWorkflows } = await import('../scripts/orbit-workflow-catalog.mjs');
 
 const PUBLISHED = {
-  'personal-strategist': 'sha256:81b93979a42641b279394a4cf7db39929c665a9c10f51746fe10d3b189bcec64',
-  'curiosity-loop': 'sha256:c65911412987f05fc19e292b53848ec91fb57cca996a95c6a37582b47005348b',
-  'quick-wins': 'sha256:811dcb522fdb091e67c364421093e79573bfc5017bc35270a5ff8944e2779c80',
-  'papercut-finder': 'sha256:f2e99d01a9e055916e333e9553094bde896334a873050724ebb3e76ba19a41aa',
+  'personal-strategist': 'sha256:653f7760f189acd13e4487235bd0b489982a37de4ede1586ddfd76663b82672b',
+  'curiosity-loop': 'sha256:bfb075e7a5328a8fc6d385b5433f404473926a3429113564517b3f4f9efed07e',
+  'quick-wins': 'sha256:faaa11c7c1783ade43abdc38e98a54e1afa41dafa3cc7d12c710072cbabf2f74',
+  'papercut-finder': 'sha256:627f843c4748d7800a222e7f2c02dbec75c0dae668c807d886aed5d7b96f52b9',
 };
 
 const SKILLS_DIR = new URL('../skills/', import.meta.url).pathname;
@@ -34,7 +34,7 @@ test('all four workflows ship in the bridge bundle at their published version an
     const info = inspectSkill(dir);
     assert.ok(info, `${skill} package is missing from skills/`);
     assert.equal(info.name, skill, `${skill} declares a different name`);
-    assert.equal(info.version, '1.0.0', `${skill} version drifted`);
+    assert.equal(info.version, '1.1.0', `${skill} version drifted`);
     assert.equal(info.contentHash, hash, `${skill} content drifted from its published hash`);
   }
 });
@@ -92,13 +92,20 @@ test('the bundle does not depend on the operator checkout to resolve its source'
   // unset the source is the skills/ directory beside lib/native-schedule.mjs.
   const home = mkdtempSync(join(tmpdir(), 'orbit-dist-src-'));
   const prev = process.env.ORBIT_SKILL_SOURCE_DIRS;
+  const prevHermesHome = process.env.HERMES_HOME;
   delete process.env.ORBIT_SKILL_SOURCE_DIRS;
+  delete process.env.HERMES_HOME;
   try {
-    const res = installSkillIfMissing({ skill: 'personal-strategist', runtime: 'hermes', home });
+    // A clean env: without HERMES_HOME the install must not find (or report) a copy in
+    // the operator's live ~/.hermes/skills — that ambient copy is not this test's subject.
+    const res = installSkillIfMissing({ skill: 'personal-strategist', runtime: 'hermes', env: {}, home });
     assert.ok(res, 'the shipped bundle was not found without an override');
+    assert.equal(res.installedNow, true, 'the clean home must not already contain the skill');
     assert.equal(res.contentHash, PUBLISHED['personal-strategist']);
   } finally {
     if (prev === undefined) delete process.env.ORBIT_SKILL_SOURCE_DIRS;
     else process.env.ORBIT_SKILL_SOURCE_DIRS = prev;
+    if (prevHermesHome === undefined) delete process.env.HERMES_HOME;
+    else process.env.HERMES_HOME = prevHermesHome;
   }
 });

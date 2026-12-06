@@ -1,7 +1,7 @@
 {
   "schema_version": 2,
   "skill_name": "quick-wins",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "At most one decision card per calendar day for an opportunity with high impact relative to the human attention it needs.",
   "runtimes": [
     "hermes",
@@ -22,7 +22,8 @@
   },
   "state_dir": ".orbit/workflows/quick-wins",
   "deterministic_components": [
-    "scripts/quickwins_guard.py"
+    "scripts/quickwins_guard.py",
+    "scripts/deliver.py"
   ],
   "context_discovery": "references/context-discovery.md",
   "rubric": "references/rubric.md",
@@ -39,7 +40,7 @@
   ],
   "requires": {
     "python": ">=3.10",
-    "destination_api": "optional; falls back to local outbox",
+    "destination_api": "required; Inbox = POST /api/v1/inbox + read-back. Local write is written-to-outbox, never delivered",
     "state": "writable state directory for the send ledger"
   },
   "tests": "tests/test_quickwins_guard.py",

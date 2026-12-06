@@ -300,10 +300,10 @@ proactive workflows the Orbit library offers:
 
 | Skill | Version | Default schedule | Destination |
 | --- | --- | --- | --- |
-| `personal-strategist` | 1.0.0 | daily, 07:30 local | Feed |
-| `curiosity-loop` | 1.0.0 | daily, 08:00 local | Feed |
-| `quick-wins` | 1.0.0 | daily, 09:00 local | Inbox |
-| `papercut-finder` | 1.0.0 | weekly, Monday 09:00 local | Inbox |
+| `personal-strategist` | 1.1.0 | daily, 07:30 local | Feed |
+| `curiosity-loop` | 1.1.0 | daily, 08:00 local | Feed |
+| `quick-wins` | 1.1.0 | daily, 09:00 local | Inbox |
+| `papercut-finder` | 1.1.0 | weekly, Monday 09:00 local | Inbox |
 
 These four are what Orbit's **enable this workflow** action installs. When the workspace
 enables a workflow, the bridge copies the bundled package out of `skills/` into the agent's

@@ -5,7 +5,7 @@ These show shape and judgment, not evidence about any particular user.
 
 ---
 
-## 1. A sent card
+## 1. A delivered card
 
 **Title:** Make the two "breakdown" popups deliver the breakdown they promise
 
