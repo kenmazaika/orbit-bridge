@@ -7,12 +7,19 @@
 //   ---
 //   name: research-brief
 //   description: ...
+//   version: 1.2.0            # optional; the package version
 //   metadata:
 //     orbit:
 //       workflow: explore        # explore | artifact
 //       result: other            # artifact only: review | revision | asset | publication | other
 //       label: Research Brief    # optional; falls back to a title-cased name
+//       version: 1.2.0           # fallback when `version:` is absent
 //   ---
+//
+// Each entry also carries `contentHash`, the canonical CONTRACTS.md §6.4 hash of the package
+// directory (the same value the installer verified). The distribution contract treats it as the
+// authoritative identity of an installed workflow: without it Orbit can only ever answer
+// "unknown" to "is the workflow on this machine current?".
 //
 // Skills without `metadata.orbit.workflow` are ignored; invalid values are reported as
 // skipped, never silently promoted. The installed skill metadata is the source of truth:
@@ -26,9 +33,19 @@
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join, basename, resolve } from 'node:path';
+// The canonical CONTRACTS.md §6.4 package hash. The distribution contract (DISTRIBUTION.md
+// §11) says a catalog entry must carry the hash it was synced at, and a null hash means
+// *unknown*, never *current* — so this is imported rather than re-derived: a second
+// implementation of "the canonical hash" would be a second thing to keep in sync.
+import { skillContentHash } from '../lib/native-schedule.mjs';
 
 export const WORKFLOW_TYPES = ['explore', 'artifact'];
 export const RESULT_KINDS = ['review', 'revision', 'asset', 'publication', 'other'];
+// The sync endpoint rejects the *whole* catalog on an unparseable version or hash, so the
+// scan must only ever emit values that pass its validation: a malformed declaration is
+// reported as unknown (null), not forwarded as a 400 that would blank the picker.
+const SEMVER_RE = /^\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.-]+)?$/;
+const CONTENT_HASH_RE = /^sha256:[0-9a-f]{64}$/;
 
 /**
  * Skill roots for the agent this bridge drives.
@@ -116,6 +133,30 @@ export function fallbackLabel(skill) {
     .join(' ');
 }
 
+/** The declared package version, or null when a skill declares nothing usable.
+ *
+ *  `version:` at the top level is the skill-package version a user reads; `metadata.orbit.version`
+ *  is the workflow's own. They are normally identical, and the top-level one wins when they are
+ *  both present. A value the sync endpoint would reject is dropped here rather than sent: one
+ *  malformed SKILL.md must not turn the machine's whole catalog into a 400. */
+export function readSkillVersion(fm) {
+  const declared = String(fm?.version ?? fm?.metadata?.orbit?.version ?? '').trim();
+  return SEMVER_RE.test(declared) ? declared : null;
+}
+
+/** The canonical §6.4 hash of the installed package, or null when it cannot be computed.
+ *
+ *  Null is the contract's word for *unknown* — the honest answer for an unreadable package — and
+ *  it is still a valid catalog entry, so a permission error on one file never blanks the picker. */
+export function readSkillContentHash(skillDir) {
+  try {
+    const hash = skillContentHash(skillDir);
+    return CONTENT_HASH_RE.test(hash) ? hash : null;
+  } catch {
+    return null;
+  }
+}
+
 /** Read one SKILL.md and return its Orbit workflow descriptor, or a skip reason. */
 export function readSkillWorkflow(skillDir) {
   const file = join(skillDir, 'SKILL.md');
@@ -148,6 +189,10 @@ export function readSkillWorkflow(skillDir) {
     description: description.slice(0, 400),
     workflow,
     resultKind: result || 'other',
+    // Identity of the bytes on this machine, not of the name: Orbit compares it against the
+    // published package to say whether the installed workflow is current (WF-1 §6.4).
+    version: readSkillVersion(fm),
+    contentHash: readSkillContentHash(skillDir),
     path: file,
   };
 }
@@ -196,6 +241,9 @@ export function discoverWorkflows(dirs = defaultDirs()) {
         description: r.description,
         workflow: r.workflow,
         resultKind: r.resultKind,
+        // Carried, not recomputed, so the synced copy is the same identity the installer verified.
+        version: r.version,
+        contentHash: r.contentHash,
         path: r.path,
       });
     }

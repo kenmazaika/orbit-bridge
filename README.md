@@ -265,6 +265,11 @@ metadata:
 `other` — which tells the artifact screen how to present the output. Skills without
 `metadata.orbit.workflow` are ignored; invalid declarations are reported in the log and skipped.
 
+Each synced entry also carries the package's `version` (top-level `version:`, falling back to
+`metadata.orbit.version`) and its `contentHash` — the canonical package hash the installer
+verifies. The hash is what lets Orbit answer "is the workflow on this machine current?", so a
+package that cannot be hashed is reported as unknown rather than assumed up to date.
+
 The bridge reads the skill roots of the agent it drives:
 
 - `$OPENCLAW_WORKSPACE/skills` (default `~/.openclaw/workspace/skills`)
