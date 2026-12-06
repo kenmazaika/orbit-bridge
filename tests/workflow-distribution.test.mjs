@@ -6,7 +6,7 @@
 // workflows: if a package is missing here, the enable action reports "skill is not
 // installed" and no normal user can get the workflow onto their agent.
 //
-// The hashes below are the published identity of the 1.0.0 packages (canonical
+// The hashes below are the published identity of the packages (canonical
 // CONTRACTS.md §6.4 hash). Pinning them here means a shipped file cannot drift
 // silently: a changed byte in a skill fails this test until the version and the
 // pinned hash are updated together.
@@ -20,10 +20,19 @@ const { inspectSkill, installSkillIfMissing, skillContentHash } = await import('
 const { discoverWorkflows } = await import('../scripts/orbit-workflow-catalog.mjs');
 
 const PUBLISHED = {
-  'personal-strategist': 'sha256:81b93979a42641b279394a4cf7db39929c665a9c10f51746fe10d3b189bcec64',
+  'personal-strategist': 'sha256:b275230af60dd5e91b602905dbc6f30ead8e56f78138afb414f49383577d3caf',
   'curiosity-loop': 'sha256:c65911412987f05fc19e292b53848ec91fb57cca996a95c6a37582b47005348b',
   'quick-wins': 'sha256:811dcb522fdb091e67c364421093e79573bfc5017bc35270a5ff8944e2779c80',
   'papercut-finder': 'sha256:f2e99d01a9e055916e333e9553094bde896334a873050724ebb3e76ba19a41aa',
+};
+
+// personal-strategist 1.1.0 adds locator resolution to the citation gate
+// (D2); the other three are unchanged 1.0.0 packages.
+const VERSIONS = {
+  'personal-strategist': '1.1.0',
+  'curiosity-loop': '1.0.0',
+  'quick-wins': '1.0.0',
+  'papercut-finder': '1.0.0',
 };
 
 const SKILLS_DIR = new URL('../skills/', import.meta.url).pathname;
@@ -34,7 +43,7 @@ test('all four workflows ship in the bridge bundle at their published version an
     const info = inspectSkill(dir);
     assert.ok(info, `${skill} package is missing from skills/`);
     assert.equal(info.name, skill, `${skill} declares a different name`);
-    assert.equal(info.version, '1.0.0', `${skill} version drifted`);
+    assert.equal(info.version, VERSIONS[skill], `${skill} version drifted`);
     assert.equal(info.contentHash, hash, `${skill} content drifted from its published hash`);
   }
 });
@@ -94,7 +103,10 @@ test('the bundle does not depend on the operator checkout to resolve its source'
   const prev = process.env.ORBIT_SKILL_SOURCE_DIRS;
   delete process.env.ORBIT_SKILL_SOURCE_DIRS;
   try {
-    const res = installSkillIfMissing({ skill: 'personal-strategist', runtime: 'hermes', home });
+    // `env: {}` matters: inheriting process.env would let the operator's own
+    // HERMES_HOME satisfy the lookup, which is exactly the dependency this test
+    // exists to rule out.
+    const res = installSkillIfMissing({ skill: 'personal-strategist', runtime: 'hermes', env: {}, home });
     assert.ok(res, 'the shipped bundle was not found without an override');
     assert.equal(res.contentHash, PUBLISHED['personal-strategist']);
   } finally {

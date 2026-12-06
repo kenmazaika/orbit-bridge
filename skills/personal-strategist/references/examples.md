@@ -90,6 +90,7 @@ A skip is recorded, not announced. The next run starts from the new material has
   "preflight": "PASS",
   "n_citations": 2,
   "n_valid_citations": 2,
+  "n_verified_locators": 2,
   "locator_modes": ["record", "section"],
   "claim_numerals": [
     {"token": "21", "supported_by": [0], "ok": true},
@@ -100,12 +101,17 @@ A skip is recorded, not announced. The next run starts from the new material has
     {"index": 1, "ok": true, "failure": null}
   ],
   "has_external_url": true,
-  "failures": []
+  "body_urls": [
+    {"url": "https://doi.org/10.1038/nature14539", "covered_by_citation": true}
+  ],
+  "failures": [],
+  "held_findings": []
 }
 ```
 
 The second citation uses a section-level locator. Under the old tightest-block rule it would have been a
-false negative; the corrected rule accepts it.
+false negative; the corrected rule accepts it. Both citations declare a locator and the work they cite, so
+`n_verified_locators` equals `n_citations` and the only body link is a checked locator.
 
 ---
 
@@ -131,7 +137,37 @@ gate result. It does not lower the gate or remove the numeral from the claim to 
 
 ---
 
-## 5. Context-building output (sparse)
+## 5. Gate hold
+
+```json
+{
+  "decision": "publish",
+  "preflight": "HOLD",
+  "n_citations": 1,
+  "n_valid_citations": 1,
+  "n_verified_locators": 0,
+  "locator_modes": ["record"],
+  "failures": [],
+  "held_findings": [
+    {
+      "citation": 0,
+      "locator": "10.5555/20392026.999999",
+      "reason": "network_error:TimeoutError",
+      "what": "external source could not be verified at gate time",
+      "action": "retry when the locator is resolvable, or replace the citation; do not publish it as verified"
+    }
+  ]
+}
+```
+
+The citation is locally sound, but the work it names could not be checked. The run does not publish and does
+not treat the note as rejected: it writes `04-held.md` with this JSON, and a later run retries the locator (a
+verified locator is cached; an uncached one keeps holding). A 404 or an identity mismatch is different — that
+is a `REJECT`, because the citation is known to be wrong.
+
+---
+
+## 6. Context-building output (sparse)
 
 ```markdown
 # I can see the repository, but not the goal
