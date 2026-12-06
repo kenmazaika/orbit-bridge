@@ -322,6 +322,69 @@ function modelTexts(value, depth = 0, out = []) {
   return out.filter((x) => typeof x === 'string' && x.trim());
 }
 
+/**
+ * Read one balanced `{...}` or `[...]` value starting at `start`. Returns null when
+ * the value never closes, so a half-written object is never mistaken for a whole one.
+ */
+function readJsonValue(text, start) {
+  const open = text[start];
+  if (open !== '{' && open !== '[') return null;
+  const close = open === '{' ? '}' : ']';
+  let depth = 0;
+  let inString = false;
+  let escaped = false;
+  for (let i = start; i < text.length; i += 1) {
+    const ch = text[i];
+    if (inString) {
+      if (escaped) { escaped = false; continue; }
+      if (ch === '\\') { escaped = true; continue; }
+      if (ch === '"') inString = false;
+      continue;
+    }
+    if (ch === '"') { inString = true; continue; }
+    if (ch === open) depth += 1;
+    else if (ch === close) {
+      depth -= 1;
+      if (depth === 0) return text.slice(start, i + 1);
+    }
+  }
+  return null;
+}
+
+/**
+ * Recover a complete object value for `key` from text whose outer object never
+ * closed. This is how a document that DID reach the model's text survives a missing
+ * final brace, without trusting a partial object.
+ */
+function recoverObjectField(text, key) {
+  const re = new RegExp(`"${key}"\\s*:\\s*`, 'g');
+  let m;
+  while ((m = re.exec(text))) {
+    const start = m.index + m[0].length;
+    if (text[start] !== '{') continue;
+    const value = readJsonValue(text, start);
+    if (!value) continue;
+    const parsed = tryParse(value);
+    if (parsed) return parsed;
+  }
+  return null;
+}
+
+/**
+ * An artifact object is only usable when the title and one body source are complete.
+ * A truncated `markdown` string leaves the object unparseable and is refused; the
+ * caller then reports the delivery as unconfirmed rather than inventing a document.
+ */
+function recoverArtifact(text) {
+  const spec = recoverObjectField(text, 'artifact');
+  if (!spec) return null;
+  const title = typeof spec.title === 'string' && spec.title.trim();
+  const body = (typeof spec.markdown === 'string' && spec.markdown.trim())
+    || (typeof spec.content === 'string' && spec.content.trim())
+    || (typeof spec.file === 'string' && spec.file.trim());
+  return title && body ? spec : null;
+}
+
 function recoverFromEnvelope(raw) {
   const texts = [];
   const whole = tryParse(raw);
@@ -330,12 +393,13 @@ function recoverFromEnvelope(raw) {
     const parsed = tryParse(object);
     if (parsed) modelTexts(parsed, 0, texts);
   }
+  texts.push(raw);
   const seen = new Set();
   for (const text of texts) {
     if (seen.has(text)) continue;
     seen.add(text);
     const recovered = recoverReply(text);
-    if (recovered && recovered.value.trim()) return recovered;
+    if (recovered && recovered.value.trim()) return { reply: recovered, artifact: recoverArtifact(text) };
   }
   return null;
 }
@@ -414,11 +478,18 @@ export function agentPayload(text) {
     return capReply(clean);
   }
 
-  const recovered = recoverReply(raw) || recoverFromEnvelope(raw);
-  if (recovered && recovered.value.trim()) {
-    let reply = redactSecrets(recovered.value).trim();
-    if (!recovered.closed) reply += '\n\n_[The agent\'s reply was cut off mid-message.]_';
-    return capReply({ reply, recovered: true });
+  const directReply = recoverReply(raw);
+  const recovered = directReply
+    ? { reply: directReply, artifact: recoverArtifact(raw) }
+    : recoverFromEnvelope(raw);
+  if (recovered && recovered.reply && recovered.reply.value.trim()) {
+    let reply = redactSecrets(recovered.reply.value).trim();
+    if (!recovered.reply.closed) reply += '\n\n_[The agent\'s reply was cut off mid-message.]_';
+    const payload = { reply, recovered: true };
+    // A complete artifact inside the broken object is the document the model actually
+    // produced. Keeping it is what stops "saved it" from being a promise (D38).
+    if (recovered.artifact) payload.artifact = recovered.artifact;
+    return capReply(payload);
   }
 
   // A contract/envelope dump with no recoverable reply is a failure. Forwarding it is the

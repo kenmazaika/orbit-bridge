@@ -1009,6 +1009,117 @@ function appUrl(path) {
   return `${BASE.replace(/\/api\/v1$/, '')}${path}`;
 }
 
+// --------------------------------------------------- delivery grounding (D38) ---
+// A turn may *say* it delivered a document. That sentence is not evidence. The store
+// is: the artifact exists, and its current revision was created in this turn (or is
+// the exact revision this bridge just published). Only then is the turn reported as
+// delivered; otherwise the reply is kept and the gap is stated in the same reply.
+
+const ARTIFACT_LINK = /\/artifacts\/([^/?#]+)/;
+
+function artifactLinkId(link) {
+  const url = typeof link === 'string' ? link : link?.url;
+  const m = String(url || '').match(ARTIFACT_LINK);
+  if (!m) return '';
+  try { return decodeURIComponent(m[1]); } catch { return m[1]; }
+}
+
+function isArtifactLink(link) {
+  return Boolean(artifactLinkId(link));
+}
+
+/** Does the human-facing text claim a document was produced or revised? */
+export function claimsArtifactDelivery(reply) {
+  const text = String(reply || '');
+  if (!text.trim()) return false;
+  const patterns = [
+    /\b(?:saved|added|placed|put|created|published|revised|updated|wrote|written|stored|drafted)\b[^.\n]{0,120}\b(?:artifact|artifacts|session)\b/i,
+    /\b(?:is|are)\s+(?:now\s+)?(?:in|inside)\s+(?:this|the|your)\s+(?:artifact|session)\b/i,
+    /\bartifact\b[^.\n]{0,80}\b(?:now|is|has been|was)\b[^.\n]{0,40}\b(?:saved|updated|revised|created|added|ready|current|in this)\b/i,
+  ];
+  for (const re of patterns) {
+    const m = re.exec(text);
+    if (!m) continue;
+    // "I could not put it in the artifact" is not a claim.
+    const before = text.slice(Math.max(0, m.index - 40), m.index);
+    if (/\b(?:not|no|never|couldn't|could not|didn't|did not|unable|failed|can't|cannot|haven't|has not|isn't)\b/i.test(before)) continue;
+    return true;
+  }
+  return false;
+}
+
+async function readStoreArtifact(id) {
+  try {
+    const res = await call(`/objects/${enc(id)}`);
+    const object = res?.object;
+    if (!object) return { exists: false, reason: 'artifact_missing' };
+    let revisions = [];
+    try {
+      const list = await call(`/objects/${enc(id)}/revisions`);
+      revisions = Array.isArray(list?.revisions) ? list.revisions : [];
+    } catch (e) {
+      return { exists: true, readable: false, reason: 'store_unreadable', object };
+    }
+    return { exists: true, readable: true, object, revisions };
+  } catch (e) {
+    return { exists: false, reason: e.status === 404 ? 'artifact_missing' : 'store_unreadable' };
+  }
+}
+
+/**
+ * Verify one artifact against the store.
+ *  - expectedRevisionId: the exact revision this bridge published (durable identity).
+ *  - assertedRevisionId: a revision the store itself named in a 409 ("newer revision").
+ *  - since: the revision must have been created at or after the turn started.
+ */
+export async function verifyArtifactDelivery(id, { expectedRevisionId = null, assertedRevisionId = null, since = null } = {}) {
+  if (!id) return { confirmed: false, artifactId: '', reason: 'no_artifact' };
+  const state = await readStoreArtifact(id);
+  if (!state.exists) return { confirmed: false, artifactId: id, reason: state.reason || 'artifact_missing' };
+  if (!state.readable) return { confirmed: false, artifactId: id, reason: 'store_unreadable', title: state.object?.title || '' };
+  const currentRevisionId = state.object?.currentRevisionId || null;
+  const title = String(state.object?.title || '');
+  const expected = expectedRevisionId || assertedRevisionId;
+  if (expected) {
+    if (currentRevisionId === expected) {
+      const rev = state.revisions.find((r) => r.id === expected);
+      return { confirmed: true, artifactId: id, title, revisionId: expected, number: rev?.number ?? null };
+    }
+    // A 409 is the store naming the revision it preserved. When the read-back carries
+    // no revision rows at all (a minimal test double, or an edge mid-write), that
+    // server-issued identity is still the durable fact; do not retry or overwrite.
+    if (assertedRevisionId && state.revisions.length === 0) {
+      return { confirmed: true, artifactId: id, title, revisionId: assertedRevisionId, number: null };
+    }
+    return { confirmed: false, artifactId: id, title, revisionId: currentRevisionId, reason: 'revision_superseded' };
+  }
+  if (!currentRevisionId) return { confirmed: false, artifactId: id, title, reason: 'no_revision' };
+  const current = state.revisions.find((r) => r.id === currentRevisionId);
+  const at = Date.parse(String(current?.created_at || ''));
+  if (!since) return { confirmed: false, artifactId: id, title, revisionId: currentRevisionId, reason: 'no_turn_identity' };
+  if (!Number.isFinite(at) || at < Date.parse(since)) {
+    return { confirmed: false, artifactId: id, title, revisionId: currentRevisionId, reason: 'no_revision_this_turn' };
+  }
+  return { confirmed: true, artifactId: id, title, revisionId: currentRevisionId, number: current?.number ?? null };
+}
+
+function deliveryNotice(delivery) {
+  const reason = delivery?.reason;
+  if (reason === 'artifact_missing') {
+    return 'The reply describes a document, but the artifact it refers to does not exist, so the delivery could not be confirmed.';
+  }
+  if (reason === 'no_revision_this_turn' || reason === 'no_revision') {
+    return 'The reply describes a document, but the artifact has no revision from this turn, so the delivery could not be confirmed.';
+  }
+  if (reason === 'store_unreadable') {
+    return 'The reply describes a document, but the artifact store could not be read, so the delivery could not be confirmed.';
+  }
+  if (delivery?.artifactId) {
+    return `The reply describes a document, but revision ${delivery.revisionId || '(unknown)'} of artifact ${delivery.artifactId} could not be confirmed as current.`;
+  }
+  return 'The reply describes a document, but no artifact revision was published in this turn, so the delivery could not be confirmed.';
+}
+
 // --------------------------------------------------------------- handlers ---
 
 const handlers = {
@@ -1030,7 +1141,12 @@ async function workAction(a, token) {
   // 19,158-byte revision was V2, and 13 seconds later an automatic write that had
   // read V1 replaced it with a 20-byte transport value.
   const base = await artifactBase(a);
+  // Everything created at or after this instant belongs to this turn. A claim is only
+  // grounded when the store shows a revision from this window (or the exact revision
+  // the bridge itself just published).
+  const turnStartedAt = new Date().toISOString();
   const out = await runActionAgent(a, token, workPrompt(a, ctx));
+  const agentReply = String(out.reply || '');
   const plan = out.plan && typeof out.plan === 'object' ? out.plan : null;
   // Deliverable first, action second: the artifact is created before the turn is
   // reported complete, so a failure reaches the human in the same reply instead of
@@ -1078,10 +1194,86 @@ async function workAction(a, token) {
     reply = `${reply}${reply ? '\n\n' : ''}${notice}`;
   }
   let result = out.result && typeof out.result === 'object' ? { ...out.result } : out.result;
-  if (artifact?.id) {
-    const link = { label: artifact.title, url: appUrl(`/artifacts/${encodeURIComponent(artifact.id)}`) };
-    result = { ...(result || {}), links: [ ...(Array.isArray(result?.links) ? result.links : []), link ] };
+
+  // ---- ground the delivery claim in the store, not in the reply text --------------
+  // The durable identity from the bridge's own publish wins. Otherwise the store must
+  // show a revision created during this turn on the session artifact or on an artifact
+  // the result actually links to.
+  const linkedIds = (Array.isArray(result?.links) ? result.links : []).map(artifactLinkId).filter(Boolean);
+  const candidates = [];
+  const addCandidate = (id) => { const v = String(id || '').trim(); if (v && !candidates.includes(v)) candidates.push(v); };
+  addCandidate(base.externalId);
+  addCandidate(artifact?.id);
+  for (const id of linkedIds) addCandidate(id);
+
+  const referencedIds = [artifact?.id, ...linkedIds].filter(Boolean);
+  let delivery = null;
+  if (artifact?.revisionId) {
+    // The publish response named the revision it created: that is the durable identity
+    // this turn carried, not prose. Read it back to confirm it is still current; a
+    // read-back that is unavailable does not turn an accepted revision into a promise.
+    const readback = await readStoreArtifact(artifact.id);
+    if (readback.exists && readback.object?.currentRevisionId) {
+      delivery = readback.object.currentRevisionId === artifact.revisionId
+        ? { confirmed: true, artifactId: artifact.id, title: readback.object?.title || artifact.title, revisionId: artifact.revisionId, number: artifact.number ?? null }
+        : { confirmed: false, artifactId: artifact.id, title: readback.object?.title || artifact.title, revisionId: readback.object.currentRevisionId, reason: 'revision_superseded' };
+    } else {
+      delivery = { confirmed: true, artifactId: artifact.id, title: artifact.title, revisionId: artifact.revisionId, number: artifact.number ?? null, verified: false };
+    }
+  } else {
+    // A 409 named the current revision: that is the store speaking, and the automatic
+    // write must not retry. Verify it exists and is still current.
+    const asserted = artifact?.skipped === 'newer_revision' ? artifact.currentRevisionId : null;
+    const ordered = [artifact?.id, ...linkedIds, base.externalId].filter(Boolean);
+    for (const id of [...new Set(ordered)]) {
+      const check = await verifyArtifactDelivery(id, { since: turnStartedAt, assertedRevisionId: asserted });
+      if (check.confirmed) { delivery = check; break; }
+      if (!delivery) delivery = check;
+    }
+    if (!delivery) delivery = { confirmed: false, reason: 'no_artifact', checked: candidates };
+    // The computed session id is bridge bookkeeping, not something the model pointed
+    // at. A missing base artifact with no referenced/attempted document is simply "no
+    // artifact was produced", not "the artifact you referenced is gone".
+    if (!delivery.confirmed && delivery.reason === 'artifact_missing' && referencedIds.length === 0) {
+      delivery = { confirmed: false, reason: 'no_artifact', checked: candidates };
+    }
   }
+
+  // A failed write on an existing artifact still leaves that artifact reachable; the
+  // link is a pointer to what exists, never evidence of the failed revision.
+  if (!delivery.confirmed && artifact?.error && artifact?.existing && artifact?.id) {
+    const links = Array.isArray(result?.links) ? result.links : [];
+    if (!links.some((l) => artifactLinkId(l) === artifact.id)) {
+      result = { ...(result || {}), links: [...links, { label: artifact.title || 'Artifact', url: appUrl(`/artifacts/${encodeURIComponent(artifact.id)}`) }] };
+    }
+  }
+
+  const claim = claimsArtifactDelivery(agentReply);
+  if (delivery.confirmed) {
+    const link = {
+      label: delivery.title || artifact?.title || 'Artifact',
+      url: appUrl(`/artifacts/${encodeURIComponent(delivery.artifactId)}`),
+    };
+    const links = Array.isArray(result?.links) ? result.links : [];
+    if (!links.some((l) => artifactLinkId(l) === delivery.artifactId)) {
+      result = { ...(result || {}), links: [...links, link] };
+    }
+    result = {
+      ...(result || {}),
+      delivery: { confirmed: true, artifactId: delivery.artifactId, revisionId: delivery.revisionId, number: delivery.number ?? null },
+    };
+  } else if (claim) {
+    // Do not leave an unverified artifact link standing as evidence.
+    if (result && Array.isArray(result.links)) {
+      result = { ...result, links: result.links.filter((l) => !linkedIds.includes(artifactLinkId(l))) };
+    }
+    reply = `${reply}${reply ? '\n\n' : ''}${deliveryNotice(delivery)} The work in this turn did run; treat the reply above as the record until an artifact revision exists.`;
+    result = {
+      ...(result || {}),
+      delivery: { confirmed: false, reason: delivery.reason, checked: candidates },
+    };
+  }
+
   const wantsContinue = out.continue === true;
   // Contract, not preference: a turn that reports "working" without asking for a
   // continuation leaves the UI spinning and the human uninformed. Default to the
@@ -1089,6 +1281,9 @@ async function workAction(a, token) {
   let nextState = ['awaiting_direction', 'awaiting_feedback', 'awaiting_authorization', 'awaiting_manual', 'completed', 'working']
     .includes(String(out.state)) ? String(out.state) : (plan ? 'awaiting_direction' : 'awaiting_feedback');
   if (nextState === 'working' && !wantsContinue) nextState = 'awaiting_feedback';
+  // "Completed" is a delivery claim. If the document could not be confirmed, the ball
+  // is with the human: the work ran, the artifact did not.
+  if (!delivery.confirmed && claim && nextState === 'completed') nextState = 'awaiting_feedback';
   await call(`/work/${enc(a.work_id)}/agent-result`, 'POST', {
     actionId: a.id,
     reply,

@@ -132,6 +132,27 @@ test('an unterminated reply field still returns the substantive text with a noti
   assert.match(out.reply, /cut off mid-message/);
 });
 
+// D38: the outer object can be one brace short while the artifact object inside it is
+// complete. Dropping it turned a delivered document into a promise. Only a *complete*
+// artifact is recovered; a half-written one is still refused.
+test('a complete artifact is recovered from an object that never closed', () => {
+  const raw = '{"reply":"Drafted it — saved in the artifact.","artifact":{"title":"Brief","markdown":"# Brief\\n\\nThe whole text."}';
+  const out = agentPayload(raw);
+  assert.equal(out.recovered, true);
+  assert.match(out.reply, /Drafted it/);
+  assert.equal(out.artifact.title, 'Brief');
+  assert.equal(out.artifact.markdown, '# Brief\n\nThe whole text.');
+});
+
+test('a truncated artifact object is not half-recovered', () => {
+  const raw = '{"reply":"Drafted it — saved in the artifact.","artifact":{"title":"Brief","markdown":"# Brief\\n\\nThe whol';
+  const out = agentPayload(raw);
+  assert.equal(out.recovered, true);
+  assert.match(out.reply, /Drafted it/);
+  assert.equal(out.artifact, undefined, 'an incomplete document is not a document');
+});
+
+
 test('empty output is a typed failure, not an empty successful answer', () => {
   assert.deepEqual(agentPayload('   \n\t '), { reply: '', unreadable: true, reason: 'empty output' });
 });
