@@ -112,11 +112,13 @@ test('an installed service keeps its own root first', () => {
 // downgraded to unknown rather than forwarded as a 400 that blanks the whole picker.
 
 const PUBLISHED = {
-  'personal-strategist': 'sha256:81b93979a42641b279394a4cf7db39929c665a9c10f51746fe10d3b189bcec64',
-  'curiosity-loop': 'sha256:c65911412987f05fc19e292b53848ec91fb57cca996a95c6a37582b47005348b',
-  'quick-wins': 'sha256:811dcb522fdb091e67c364421093e79573bfc5017bc35270a5ff8944e2779c80',
-  'papercut-finder': 'sha256:f2e99d01a9e055916e333e9553094bde896334a873050724ebb3e76ba19a41aa',
+  'personal-strategist': 'sha256:ab91480ffa97e8b9dfee0dfad5aefa4575ab07a2cc24dbe4c4c914a4aa3739df',
+  'curiosity-loop': 'sha256:bfb075e7a5328a8fc6d385b5433f404473926a3429113564517b3f4f9efed07e',
+  'quick-wins': 'sha256:4a12b2d4b18aba982cc431e0303f3454990c965745150b86e51d463331b1ef84',
+  'papercut-finder': 'sha256:627f843c4748d7800a222e7f2c02dbec75c0dae668c807d886aed5d7b96f52b9',
 };
+// All four ship at 1.1.0: the delivery contract (D4/D10) plus each package's own fix.
+const PUBLISHED_VERSION = '1.1.0';
 const SKILLS_DIR = new URL('../skills/', import.meta.url).pathname;
 // Mirrors `syncWorkflows()` in orbit/worker/objects/workflows.ts. Failing either one rejects the
 // *whole* catalog, so the scan must never emit a value that does not match.
@@ -216,7 +218,7 @@ test('the four shipped workflows report their published version and hash through
   for (const [skill, hash] of Object.entries(PUBLISHED)) {
     const w = found.get(skill);
     assert.ok(w, `${skill} is not discovered by the catalog`);
-    assert.equal(w.version, '1.0.0', `${skill} must report its published version`);
+    assert.equal(w.version, PUBLISHED_VERSION, `${skill} must report its published version`);
     assert.equal(w.contentHash, hash, `${skill} must report its published §6.4 hash`);
   }
 });
@@ -256,7 +258,7 @@ test('the catalog the bridge posts to /workflows/sync carries version and conten
   assert.equal(post.body.complete, true);
   assert.equal(post.body.workflows.length, 4);
   for (const w of post.body.workflows) {
-    assert.equal(w.version, '1.0.0', `${w.skill}: version missing from the synced payload`);
+    assert.equal(w.version, PUBLISHED_VERSION, `${w.skill}: version missing from the synced payload`);
     assert.equal(w.contentHash, PUBLISHED[w.skill], `${w.skill}: published hash missing from the synced payload`);
     // The extra fields must be additive: every pre-existing field still has to be there, and the
     // new ones must pass the validation the endpoint applies to them.
