@@ -147,8 +147,20 @@ Publishing is complete only when a read-back returns the matching id, title, and
 unauthenticated HTTP 200 is not proof. If the read-back fails, the item is unpublished: record it, report
 it, announce nothing.
 
-The `outbox` fallback writes the item and a delivery record to the local state directory, marks it
-`undelivered`, and does not claim publication. A later run may retry delivery with the same idempotency key.
+The destination adapter is deterministic: `scripts/deliver.py publish --destination feed` writes the item
+to `state/outbox/`, creates and publishes a dispatch in the product Feed, and reads it back
+(`GET /api/v1/dispatches/:slug`). Its exit code is the destination state:
+
+| Exit | State | Meaning |
+|---|---|---|
+| 0 | `delivered-to-feed` | The product API read back the published dispatch. |
+| 4 | `written-to-outbox` | The item is durable locally; the Feed is **not** confirmed. |
+| 5 | `delivery-failed` | The Feed refused, or read back a different item. |
+| 3 | `held` | Nothing was sent (abstention, duplicate, cap). |
+
+`written-to-outbox` is never described as published. A later run may retry with the same
+idempotency key; `deliver.py reconcile` re-posts every unconfirmed outbox entry and only then records
+`delivered-to-feed`.
 
 ## 5. Decision record
 

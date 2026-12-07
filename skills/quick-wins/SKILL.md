@@ -1,7 +1,7 @@
 ---
 name: quick-wins
 description: One high-leverage, low-attention decision per day, or none.
-version: 1.0.1
+version: 1.1.0
 author: Orbit
 license: MIT
 metadata:
@@ -9,7 +9,7 @@ metadata:
     tags: [workflow, proactive, inbox, delegation, quick-wins]
     workflow_id: wfdef_quick-wins
   orbit:
-    version: 1.0.1
+    version: 1.1.0
     workflow: explore
     label: Quick Wins
     result: other
@@ -100,8 +100,8 @@ Interpretation:
 |---|---|---|
 | `allow` | 0 | Proceed. |
 | `held` | 11 | A card already left the workflow today. Write `00-held.md`, name the best candidate, stop. |
-| `duplicate` | 10 | This key was already sent. Stop. |
-| `reconcile` | 12 | An intent or unknown outcome exists. Read the destination by idempotency key, then record `sent` or `failed` before doing anything else. |
+| `duplicate` | 10 | This key was already delivered. Stop. |
+| `reconcile` | 12 | An intent, outbox-only write, unknown outcome, or legacy unverified `sent` exists. Read the destination by idempotency key, then record the true state before doing anything else. |
 | `denied` | 13 | State is unreadable or corrupt. Send nothing. |
 
 If the destination cannot be read, treat the state file as the source of truth and send nothing. A send
@@ -190,12 +190,31 @@ python3 scripts/quickwins_guard.py record \
   --state state/quickwins.json --date <date> --key <key> --subject "<subject>" --status intent
 ```
 
-3. Send the card with the key as the destination idempotency key.
-4. Read it back and verify id, title, actions, and details.
-5. Record `sent` on success, `failed` on a definite failure, `unknown` if the outcome is ambiguous.
+3. Send the card through the deterministic destination adapter, with the key as the
+   destination idempotency key:
+
+```bash
+python3 scripts/deliver.py publish --destination inbox \
+  --item runs/<date>/card.json --state state --key <key>
+```
+
+   The adapter writes the card to `state/outbox/`, posts it to the product Inbox, then reads
+   it back (`GET /inbox/:id`). Its exit code is the state: `0` delivered-to-inbox,
+   `4` written-to-outbox (not confirmed), `5` delivery-failed.
+4. Record exactly the state it returned, with the destination id from the read-back:
+
+```bash
+python3 scripts/quickwins_guard.py record --state state/quickwins.json \
+  --date <date> --key <key> --subject "<subject>" \
+  --status delivered-to-inbox --destination-id <id from the read-back>
+```
+
+   If it returned `written-to-outbox`, record that instead. Never record `delivered-*` from a
+   local write alone — the guard refuses it without a destination id. `sent` is not a state.
 
 If the destination call times out, do not resend. Record `unknown` and reconcile next run by reading the
-destination for the key.
+destination for the key. A local outbox write is `written-to-outbox` and is reported as held locally, never
+as delivered.
 
 **Per-day cap:** at most one new card per calendar day, however many runs fire. Every later run writes
 `00-held.md` and stops.
@@ -306,7 +325,9 @@ A single disposition is an anecdote, not a rule. Do not overfit the next card to
 ```
 <state_dir>/
 ├── config.json                 # user overrides: focus, schedule, destination, sources
-├── quickwins.json              # send ledger: intent / sent / failed / unknown
+├── quickwins.json              # send ledger: held / written-to-outbox / delivered-to-inbox / delivery-failed
+├── outbox/                     # exact card payloads whose destination is not confirmed
+├── delivery.json               # append-only destination-state ledger written by scripts/deliver.py
 ├── seen.json                   # every proposal, subject fingerprint, disposition
 └── runs/<date>/
     ├── 00-context.md
@@ -329,7 +350,7 @@ A single disposition is an anecdote, not a rule. Do not overfit the next card to
 
 ## Versioning and installation
 
-- Package version: `1.0.1`. Workflow id: `wfdef_quick-wins` (legacy alias `orbit.workflow.quick-wins`).
+- Package version: `1.1.0`. Workflow id: `wfdef_quick-wins` (legacy alias `orbit.workflow.quick-wins`).
 - `workflow.json` carries the stable id, version, schedule, destination, and deterministic component.
 - Installation, schedule idempotency, and distribution belong to the packaging workflow. This skill never
   writes a scheduler entry itself.

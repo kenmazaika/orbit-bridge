@@ -1,7 +1,7 @@
 ---
 name: curiosity-loop
 description: Two-stage research loop: pick a question, research it blind.
-version: 1.0.0
+version: 1.1.0
 author: Orbit
 license: MIT
 metadata:
@@ -9,7 +9,7 @@ metadata:
     tags: [workflow, proactive, research, feed, two-stage]
     workflow_id: wfdef_curiosity-loop
   orbit:
-    version: 1.0.0
+    version: 1.1.0
     workflow: explore
     label: Curiosity Loop
     result: other
@@ -46,7 +46,7 @@ faking independence.
 
 | Key | Default | Meaning |
 |---|---|---|
-| Destination | `feed` | One private Feed artifact or nothing. |
+| Destination | `feed` | One private Feed dispatch, or nothing. Local fallback is `written-to-outbox`, never "published". |
 | Stage A schedule | Daily, 06:00 user-local | Discovery and commissioning. At most one commission per day. |
 | Stage B schedule | Daily, 07:30 user-local | Independent research, editorial gate, finalize. |
 | Finalize sweep | Daily, 08:30 user-local (optional) | Deterministic backstop for a PUBLISH verdict whose Stage B died before finalize. |
@@ -298,17 +298,29 @@ write the article:
 
 Whatever the verdict, finalize in the same run:
 
-- PUBLISH: create one Feed item with a stable idempotency key derived from the commission slug; read it back
-  and verify id, title, and published status. If read-back fails, the run has failed; report it, do not
-  claim success.
+- PUBLISH: create and publish one Feed item through the deterministic adapter, with a stable
+  idempotency key derived from the commission slug:
+
+```bash
+python3 scripts/deliver.py publish --destination feed \
+  --item stage-b/article.json --state state --key workflow:curiosity-loop:<slug>
+```
+
+  The adapter writes the article to `state/outbox/`, creates and publishes a dispatch, and reads it back
+  (`GET /api/v1/dispatches/:slug`). Only the read-back produces `delivered-to-feed` (exit 0). A local
+  write is `written-to-outbox` (exit 4) and is never recorded as published; a refusal or read-back
+  mismatch is `delivery-failed` (exit 5). If the run is not `delivered-to-feed`, it has failed: report it,
+  and do not claim success. Retry an unconfirmed article with `deliver.py reconcile` — never hand-roll a
+  second publish.
 - REJECT: record the verdict and close the question. No Feed item.
 
 The finalize step is the only path to a terminal state. It is idempotent: if a previous attempt half-
 succeeded, it detects the live item and closes the local record instead of duplicating it. Do not hand-roll
 a publish around it.
 
-**Backstop:** an optional deterministic sweep may publish a PUBLISH verdict whose run died before finalize.
-It is a safety net, not a licence; always attempt finalize first.
+**Backstop:** an optional deterministic sweep may re-deliver a PUBLISH verdict whose run died before
+finalize, by running `scripts/deliver.py reconcile` over the state directory. It is a safety net, not a
+licence; always attempt finalize first.
 
 ## Output contract
 
@@ -371,7 +383,7 @@ user to justify a decision.
 
 ## Versioning and installation
 
-- Package version: `1.0.0`. Workflow id: `wfdef_curiosity-loop` (legacy alias `orbit.workflow.curiosity-loop`).
+- Package version: `1.1.0`. Workflow id: `wfdef_curiosity-loop` (legacy alias `orbit.workflow.curiosity-loop`).
 - `workflow.json` carries the stable id, version, three schedules, destination, and deterministic component.
 - Installation, schedule idempotency, and distribution belong to the packaging workflow. This skill never
   writes a scheduler entry itself.

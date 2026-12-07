@@ -1,7 +1,7 @@
 ---
 name: papercut-finder
 description: Weekly scan for recurring, fixable agent friction.
-version: 1.0.0
+version: 1.1.0
 author: Orbit
 license: MIT
 metadata:
@@ -9,7 +9,7 @@ metadata:
     tags: [workflow, proactive, papercuts, reliability, inbox]
     workflow_id: wfdef_papercut-finder
   orbit:
-    version: 1.0.0
+    version: 1.1.0
     workflow: explore
     label: Papercut Finder
     result: other
@@ -42,7 +42,7 @@ gracefully when there is not enough history to claim recurrence.
 
 | Key | Default | Meaning |
 |---|---|---|
-| Destination | `inbox` | One weekly decision card, or no card. |
+| Destination | `inbox` | One weekly decision card, or no card. A local fallback is `written-to-outbox`, never delivered. |
 | Schedule | Mondays, 08:30 user-local | Weekly, after the week's sessions are complete. |
 | Volume | ≤1 card/week; zero valid | One card at most; a quiet week is a successful run. |
 | Window | 7 days by default; 7–14 allowed | Longer windows need more coverage, not just more events. |
@@ -204,7 +204,20 @@ bundle them to make the report look bigger.
 
 ### 7. Report or card
 
-If at least one confirmed, recurring, fixable item exists and coverage is adequate, send one Inbox card.
+If at least one confirmed, recurring, fixable item exists and coverage is adequate, send one Inbox card
+through the deterministic destination adapter:
+
+```bash
+python3 scripts/deliver.py publish --destination inbox \
+  --item reports/<date>/card.json --state state --key workflow:papercut-finder:<iso-week>
+```
+
+The adapter writes the card to `state/outbox/`, posts it to the product Inbox, and reads it back
+(`GET /api/v1/inbox/:id`). Only the read-back produces `delivered-to-inbox` (exit 0). A local write is
+`written-to-outbox` (exit 4) and is never described as delivered; a refusal or read-back mismatch is
+`delivery-failed` (exit 5). If the destination is unavailable and the card cannot be confirmed, write
+`report.md` and send nothing.
+
 Otherwise write `report.md` and send nothing.
 
 ### 8. After approval
@@ -258,7 +271,7 @@ Write `report.md` and send no card when:
 - the only recurring items are suspected or unknown;
 - coverage is insufficient (partial, <5 sessions, <7 days);
 - the same report was already sent this week;
-- the destination is unavailable and the fallback cannot deliver.
+- the destination is unavailable and the card cannot be confirmed and read back;
 
 Insufficient history is a valid report. It says what is missing, what would make the next report eligible,
 and what was checked. It does not invent a trend.
@@ -309,14 +322,15 @@ A single reaction is an anecdote. Do not turn it into a rule without evidence.
 - **Session ids are missing** → recurrence is not established; report the gap.
 - **The scanner errors** → fall back to a manual grouping pass, record that the deterministic pass failed,
   and do not card a fix.
-- **The destination read-back fails** → treat the card as unsent; record it; do not announce success.
+- **The destination read-back fails** → record `delivery-failed` (or `written-to-outbox` if the card is
+  local but unconfirmed); do not announce success. Retry with `deliver.py reconcile`, not by hand.
 - **A fix fails verification** → leave the cause open and record the failed verification. Do not mark it
   fixed.
 - **Retry a failed step at most twice.** After that, write the report and stop.
 
 ## Versioning and installation
 
-- Package version: `1.0.0`. Workflow id: `wfdef_papercut-finder` (legacy alias `orbit.workflow.papercut-finder`).
+- Package version: `1.1.0`. Workflow id: `wfdef_papercut-finder` (legacy alias `orbit.workflow.papercut-finder`).
 - `workflow.json` carries the stable id, version, schedule, destination, and deterministic component.
 - Installation, schedule idempotency, and distribution belong to the packaging workflow. This skill never
   writes a scheduler entry itself.

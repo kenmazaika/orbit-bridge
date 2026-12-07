@@ -43,7 +43,7 @@ nothing, and that is a successful run.
 
 | Key | Default | Meaning |
 |---|---|---|
-| Destination | `feed` | The host product's private Feed. Fallback: a local outbox file marked undelivered. |
+| Destination | `feed` | The host product's private Feed (an Orbit dispatch). Fallback: `written-to-outbox`, never described as published. |
 | Schedule | Daily, 07:00 user-local | One run per day; the schedule is configurable and owned by the installer. |
 | Volume | ≤1 note/day; 4–6/week target; zero valid | Two only if exceptional and genuinely different. |
 | Length | 300–500 words | Shorter is fine when the evidence is thin. |
@@ -263,10 +263,17 @@ gate, never strip the locator to force a pass, and never publish with the gate u
 
 Publish only if the rubric still holds after research and the gate passes. Use the destination adapter:
 
-- `feed` — create one Feed item with title, one-line description, category (optional), body, and citation
-  metadata. Always read it back and verify id, title, and published status.
-- `outbox` — write the note plus a delivery record to the local outbox; mark it `undelivered`. Do not
-  announce it as published.
+- `feed` — write the item JSON, then deliver it deterministically:
+
+```bash
+python3 scripts/deliver.py publish --destination feed \
+  --item runs/<date>/item.json --state state --key workflow:personal-strategist:<slug>
+```
+
+The adapter creates and publishes an Orbit dispatch through the product API and reads it back
+(`GET /api/v1/dispatches/:slug`). Only a read-back produces `delivered-to-feed` (exit 0). A local write is
+`written-to-outbox` (exit 4) and is never described as published; a refusal or a read-back mismatch is
+`delivery-failed` (exit 5). Retry an unconfirmed item with `deliver.py reconcile`, never by hand.
 
 Use an idempotency key derived from the workflow id and slug:
 `workflow:personal-strategist:<slug>`. A read-back failure means the run is unpublished: report it, record

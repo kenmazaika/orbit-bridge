@@ -6,10 +6,12 @@
 // workflows: if a package is missing here, the enable action reports "skill is not
 // installed" and no normal user can get the workflow onto their agent.
 //
-// The hashes below are the published identity of each package (canonical
-// CONTRACTS.md §6.4 hash). Pinning them here means a shipped file cannot drift
-// silently: a changed byte in a skill fails this test until the version and the
-// pinned hash are updated together.
+// The hashes below are the published identity of the 1.1.0 packages (canonical
+// CONTRACTS.md §6.4 hash). Only a read-back at the product destination may record
+// delivered-to-feed / delivered-to-inbox; see tests/workflow-delivery.test.mjs for the
+// state machine that made 1.1.0 necessary (Day 2 D4/D10). Pinning them here means a
+// shipped file cannot drift silently: a changed byte fails this test until the version
+// and the pinned hash are updated together.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
@@ -19,14 +21,13 @@ import { join } from 'node:path';
 const { inspectSkill, installSkillIfMissing, skillContentHash } = await import('../lib/native-schedule.mjs');
 const { discoverWorkflows } = await import('../scripts/orbit-workflow-catalog.mjs');
 
-// personal-strategist is 1.1.0: locator resolution in the citation gate (D2).
-// quick-wins is 1.0.1: the attention floor moved from a model-chosen number to
-// three recorded questions (D3). The other two are unchanged 1.0.0 packages.
+// All four are 1.1.0: the delivery contract (D4/D10) shipped in every package, on top
+// of personal-strategist's locator resolution (D2) and quick-wins' attention floor (D3).
 const PUBLISHED = {
-  'personal-strategist': { version: '1.1.0', hash: 'sha256:b275230af60dd5e91b602905dbc6f30ead8e56f78138afb414f49383577d3caf' },
-  'curiosity-loop': { version: '1.0.0', hash: 'sha256:c65911412987f05fc19e292b53848ec91fb57cca996a95c6a37582b47005348b' },
-  'quick-wins': { version: '1.0.1', hash: 'sha256:bf097bee5895f84f78e5d6fb1d5010425f33fecff6714e703930ca80cfd7d747' },
-  'papercut-finder': { version: '1.0.0', hash: 'sha256:f2e99d01a9e055916e333e9553094bde896334a873050724ebb3e76ba19a41aa' },
+  'personal-strategist': { version: '1.1.0', hash: 'sha256:ab91480ffa97e8b9dfee0dfad5aefa4575ab07a2cc24dbe4c4c914a4aa3739df' },
+  'curiosity-loop': { version: '1.1.0', hash: 'sha256:bfb075e7a5328a8fc6d385b5433f404473926a3429113564517b3f4f9efed07e' },
+  'quick-wins': { version: '1.1.0', hash: 'sha256:4a12b2d4b18aba982cc431e0303f3454990c965745150b86e51d463331b1ef84' },
+  'papercut-finder': { version: '1.1.0', hash: 'sha256:627f843c4748d7800a222e7f2c02dbec75c0dae668c807d886aed5d7b96f52b9' },
 };
 
 const SKILLS_DIR = new URL('../skills/', import.meta.url).pathname;
@@ -95,16 +96,21 @@ test('the bundle does not depend on the operator checkout to resolve its source'
   // unset the source is the skills/ directory beside lib/native-schedule.mjs.
   const home = mkdtempSync(join(tmpdir(), 'orbit-dist-src-'));
   const prev = process.env.ORBIT_SKILL_SOURCE_DIRS;
+  const prevHermesHome = process.env.HERMES_HOME;
   delete process.env.ORBIT_SKILL_SOURCE_DIRS;
+  delete process.env.HERMES_HOME;
   try {
     // `env: {}` matters: inheriting process.env would let the operator's own
     // HERMES_HOME satisfy the lookup, which is exactly the dependency this test
     // exists to rule out.
     const res = installSkillIfMissing({ skill: 'personal-strategist', runtime: 'hermes', env: {}, home });
     assert.ok(res, 'the shipped bundle was not found without an override');
+    assert.equal(res.installedNow, true, 'the clean home must not already contain the skill');
     assert.equal(res.contentHash, PUBLISHED['personal-strategist'].hash);
   } finally {
     if (prev === undefined) delete process.env.ORBIT_SKILL_SOURCE_DIRS;
     else process.env.ORBIT_SKILL_SOURCE_DIRS = prev;
+    if (prevHermesHome === undefined) delete process.env.HERMES_HOME;
+    else process.env.HERMES_HOME = prevHermesHome;
   }
 });
