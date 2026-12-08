@@ -1,0 +1,5 @@
+{
+  "ok": true,
+  "final": "{\"reply\":\"First paragraph states the finding plainly and ends with a period.\n\nSecond paragraph keeps **markdown**, a \\\"quoted phrase\\\", a backslash \\\\ path, and unicode — café, ✓, 日本語.\n\nThird paragraph closes the answer without trailing whitespace.\",\"brief\":{\"angle\":\"sanitized fixture\",\"decisions\":[{\"text\":\"keep both paragraphs\",\"status\":\"established\"}]}}",
+  "payloads": []
+}

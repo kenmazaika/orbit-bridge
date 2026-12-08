@@ -245,3 +245,38 @@ test('both adapters parse the model answer instead of re-wrapping it', () => {
     assert.match(src, /saveRawOutput\(/, `${file} must preserve unreadable output on disk`);
   }
 });
+
+// Regression (2026-12-08): a completed contract whose reply contains literal newlines
+// (the double-decoded envelope seen in production) was cut at the first paragraph break
+// and labelled "cut off", while the transcript showed stopReason "stop". The whole reply
+// and the brief must survive, and no truncation warning may be emitted.
+const MULTILINE_REPLY = [
+  'First paragraph states the finding plainly and ends with a period.',
+  '',
+  'Second paragraph keeps **markdown**, a "quoted phrase", a backslash \\ path, and unicode — café, ✓, 日本語.',
+  '',
+  'Third paragraph closes the answer without trailing whitespace.',
+].join('\n');
+
+test('a complete contract with literal newlines keeps every paragraph and its brief', () => {
+  const out = agentPayload(fixture('double-decoded-multiline-reply.json'));
+  assert.equal(out.reply, MULTILINE_REPLY);
+  assert.ok(!out.reply.includes('cut off'), 'a completed reply must not claim truncation');
+  assert.deepEqual(out.brief, {
+    angle: 'sanitized fixture',
+    decisions: [{ text: 'keep both paragraphs', status: 'established' }],
+  });
+});
+
+test('a multiline contract nested in payloads is extracted whole', () => {
+  const out = agentPayload(fixture('multiline-reply-in-payloads.json'));
+  assert.equal(out.reply, ['Alpha paragraph.', '', 'Beta paragraph with **bold**, "quotes", a \\ path and ✓.', '', 'Gamma paragraph.'].join('\n'));
+  assert.ok(!out.reply.includes('cut off'));
+  assert.deepEqual(out.brief, { angle: 'payloads fixture' });
+});
+
+test('a genuinely truncated contract is still reported as cut off', () => {
+  const out = agentPayload(fixture('truncated-contract.json'));
+  assert.equal(out.recovered, true);
+  assert.equal(out.reply, 'Half a sentence that just stops\n\n_[The agent\'s reply was cut off mid-message.]_');
+});

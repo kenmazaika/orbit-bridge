@@ -209,12 +209,38 @@ function asPayload(value, depth) {
   return null;
 }
 
+/**
+ * Models sometimes emit a contract with literal newlines inside a string. Strict JSON
+ * rejects that, so the envelope looks malformed even though the answer is complete.
+ * Escape raw control characters that appear inside strings, leaving structure intact.
+ */
+function repairJsonControlChars(text) {
+  let out = '';
+  let inString = false;
+  let escaped = false;
+  for (const ch of text) {
+    if (inString) {
+      if (escaped) { out += ch; escaped = false; continue; }
+      if (ch === '\\') { out += ch; escaped = true; continue; }
+      if (ch === '"') { inString = false; out += ch; continue; }
+      if (ch === '\n') { out += '\\n'; continue; }
+      if (ch === '\r') { out += '\\r'; continue; }
+      if (ch === '\t') { out += '\\t'; continue; }
+      out += ch;
+      continue;
+    }
+    if (ch === '"') inString = true;
+    out += ch;
+  }
+  return out;
+}
+
 function fromText(text, depth = 0) {
   if (depth > 8) return null;
   const raw = stripAnsi(text).trim();
   if (!raw) return null;
 
-  const whole = tryParse(raw);
+  const whole = tryParse(raw) ?? tryParse(repairJsonControlChars(raw));
   if (whole) {
     const found = asPayload(whole, depth);
     if (found) return found;
@@ -270,8 +296,15 @@ function readJsonString(text, start) {
       i += 2;
       continue;
     }
-    if (ch === '"') { closed = true; i += 1; break; }
-    if (ch === '\n' || ch === '\r') break;
+    if (ch === '\n' || ch === '\r') { out += ch; i += 1; continue; }
+    if (ch === '"') {
+      // A terminator is a quote followed by the rest of the object, not a stray quote in prose.
+      let j = i + 1;
+      while (j < text.length && /\s/.test(text[j])) j += 1;
+      const after = text[j];
+      if (after === undefined || after === ',' || after === '}' || after === ']') { closed = true; i += 1; break; }
+      out += ch; i += 1; continue;
+    }
     out += ch;
     i += 1;
   }

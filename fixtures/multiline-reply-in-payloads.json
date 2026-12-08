@@ -1,0 +1,8 @@
+{
+  "ok": true,
+  "payloads": [
+    {
+      "text": "{\"reply\":\"Alpha paragraph.\n\nBeta paragraph with **bold**, \\\"quotes\\\", a \\\\ path and ✓.\n\nGamma paragraph.\",\"brief\":{\"angle\":\"payloads fixture\"}}"
+    }
+  ]
+}

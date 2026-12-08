@@ -3,11 +3,28 @@
   "source": {
     "repo": "kenmazaika/orbit-bridge",
     "path": "agent-payload.mjs",
-    "blobSha1": "13a357234db2deaf10c3b9edfbbfdfacdc51810c"
+    "blobSha1": "691150c4623966b28bca2d7436990819d5ead746"
   },
   "generatedBy": "scripts/export-parity-cases.mjs",
   "note": "The parser in this corpus is authoritative. Vendored byte-for-byte by the hosted edition; regenerate and copy after ANY change to agent-payload.mjs.",
   "cases": [
+    {
+      "name": "fixture:double-decoded-multiline-reply.json",
+      "fixture": "double-decoded-multiline-reply.json",
+      "fixtureSha256": "60c26c980670528776e996a8f229b8aaf2f2eae8526bf301073f93a6dc78bc62",
+      "expected": {
+        "reply": "First paragraph states the finding plainly and ends with a period.\n\nSecond paragraph keeps **markdown**, a \"quoted phrase\", a backslash \\ path, and unicode — café, ✓, 日本語.\n\nThird paragraph closes the answer without trailing whitespace.",
+        "brief": {
+          "angle": "sanitized fixture",
+          "decisions": [
+            {
+              "text": "keep both paragraphs",
+              "status": "established"
+            }
+          ]
+        }
+      }
+    },
     {
       "name": "fixture:hermes-diagnostic-and-object.txt",
       "fixture": "hermes-diagnostic-and-object.txt",
@@ -53,6 +70,17 @@
       "fixtureSha256": "3f79e54c403a6b561fe86cf55f1af35d1f2169ab217f61363a51ff88184ce8b2",
       "expected": {
         "reply": "pong"
+      }
+    },
+    {
+      "name": "fixture:multiline-reply-in-payloads.json",
+      "fixture": "multiline-reply-in-payloads.json",
+      "fixtureSha256": "0279433d7cd2e65857b0087d48205f8b6116c511365c6cd3050c6db329c047b2",
+      "expected": {
+        "reply": "Alpha paragraph.\n\nBeta paragraph with **bold**, \"quotes\", a \\ path and ✓.\n\nGamma paragraph.",
+        "brief": {
+          "angle": "payloads fixture"
+        }
       }
     },
     {
@@ -213,6 +241,15 @@
       "fixtureSha256": "0cd1be8eefe9d526b9cb1f944a23cce12a48d06fef81ecbb1ccf7c937d96dc7c",
       "expected": {
         "reply": "Plan is ready — it's a three-sentence explanation, so one short pass and no tools.",
+        "recovered": true
+      }
+    },
+    {
+      "name": "fixture:truncated-contract.json",
+      "fixture": "truncated-contract.json",
+      "fixtureSha256": "a875849ecb94e83817aa3a454765893eb536e2280777f538d38a489d589f05f5",
+      "expected": {
+        "reply": "Half a sentence that just stops\n\n_[The agent's reply was cut off mid-message.]_",
         "recovered": true
       }
     },
