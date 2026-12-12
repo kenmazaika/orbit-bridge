@@ -43,3 +43,12 @@ test('the orbit skill teaches one-sentence async offers instead of a feature tou
   assert.match(skill, /leave one dispatch with the findings/);
 });
 
+
+test('the orbit skill teaches direct id resolution and keeps it read-only', () => {
+  assert.match(skill, /orbit resolve <id>/);
+  assert.match(skill, /Never list objects, grep the workspace, or search\s+files to find the id/i);
+  assert.match(skill, /An id is a reference, not a permission/);
+  assert.match(skill, /no object "<id>" in this workspace/);
+  assert.match(skill, /do not fall back to listing or\s+fuzzy-matching/i);
+  assert.match(skill, /orbit work show <id>/);
+});

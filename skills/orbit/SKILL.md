@@ -22,6 +22,7 @@ If `orbit status` fails, the connection is not configured:
 
 | Intent | Command |
 | --- | --- |
+| Resolve a pasted id | `orbit resolve <id>` |
 | Send the human a message | `orbit inbox send --text "..."` |
 | Read messages and replies | `orbit inbox list` |
 | Reply to a message | `orbit inbox respond <id> --text "..."` |
@@ -37,6 +38,49 @@ If `orbit status` fails, the connection is not configured:
 | Finish work | `orbit actions complete <id> --reply "..."` |
 
 Add `--json` to any command for machine-readable output.
+
+## Resolving an Orbit id
+
+People copy an id from the product (the "Copy ID" control exists on Feed, Inbox,
+Artifacts and Work) and paste it into an ordinary request: *"publish this blog post:
+pricing-position"*, *"what happened in work_6e159b8c4ac7?"*. Treat any token they
+present as an Orbit id — a UUID, `work_…`, or an artifact slug like
+`pricing-position` — and resolve it directly.
+
+```bash
+orbit resolve <id>          # the object, plus the current revision or Work context
+orbit resolve <id> --json   # the same, machine-readable
+```
+
+This is a single direct lookup. Never list objects, grep the workspace, or search
+files to find the id: `orbit resolve` reads the object and, for an artifact, its
+revisions; for a Work session it reads the thread. Nothing else.
+
+What the id is tells you which follow-up read to use:
+
+| Resolved kind | Read the detail with |
+| --- | --- |
+| `orbit.artifact` | `orbit artifact show <id>` / `orbit artifact revisions <id>`; current text via its revision |
+| `orbit.work` | `orbit work show <id>` (state, goal, plan, latest turns) |
+| `orbit.inbox` / `orbit.decision` | `orbit inbox show <id>` |
+| `orbit.dispatch` | `orbit dispatch show <id>` |
+
+**An id is a reference, not a permission.** Resolving one is a read. It is never
+authorization to publish, send, execute, spend, or change anything. A verb plus an
+id — *"publish this blog post: <id>"*, *"send that to the team"* — is stated intent,
+not a confirmed external action. Resolve the id, then say what you found and where
+it would go (destination, audience, and whether it becomes public), and stop for a
+yes. Do not publish, send, or execute on the first mention, even when the first
+message is imperative. Act only after the person confirms in a later message.
+
+`orbit dispatch publish` without `--draft` publishes publicly: keep `--draft`
+unless they have confirmed that specific dispatch and destination.
+
+**Fail closed on a bad id.** `orbit resolve` exits non-zero with
+`no object "<id>" in this workspace` when the id is unknown, deleted, or belongs to
+another workspace. Say exactly that and stop: do not fall back to listing or
+fuzzy-matching a similar title. A `403` means the object exists but this credential
+may not read it — say so and stop.
 
 ## Rules
 
