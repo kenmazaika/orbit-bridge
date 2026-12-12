@@ -1,0 +1,33 @@
+# quick-wins configuration — copy to ~/.config/quick-wins/config.yaml
+# Every key is optional. The skill degrades gracefully without any of them.
+
+user:
+  name: ""
+  timezone: ""            # user-local; the installer sets it
+
+# Optional context. Omit any that do not exist; the skill reconstructs
+# priorities from chat, memory and live systems instead.
+context:
+  intent_map: ""
+  work_map: ""
+  vault: ""
+  repos: []
+
+delivery:
+  adapter: orbit            # orbit | local-file | report-only
+
+orbit:
+  enabled: false            # true only where the Orbit CLI/bridge is available and authorized
+  inbox_source: quick-wins
+  workspace: ""
+
+limits:
+  max_outstanding: 1        # unresolved cards allowed before new ones are withheld
+  max_candidates: 12
+  max_areas: 6
+
+# Use the runtime's configured model; record the actual model in the run record.
+
+state:
+  # Installed default is the workflow's own state directory; unset falls back to XDG.
+  dir: ""

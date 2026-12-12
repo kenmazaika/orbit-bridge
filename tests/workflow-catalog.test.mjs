@@ -112,10 +112,17 @@ test('an installed service keeps its own root first', () => {
 // downgraded to unknown rather than forwarded as a 400 that blanks the whole picker.
 
 const PUBLISHED = {
-  'personal-strategist': 'sha256:81b93979a42641b279394a4cf7db39929c665a9c10f51746fe10d3b189bcec64',
-  'curiosity-loop': 'sha256:c65911412987f05fc19e292b53848ec91fb57cca996a95c6a37582b47005348b',
-  'quick-wins': 'sha256:811dcb522fdb091e67c364421093e79573bfc5017bc35270a5ff8944e2779c80',
-  'papercut-finder': 'sha256:f2e99d01a9e055916e333e9553094bde896334a873050724ebb3e76ba19a41aa',
+  'personal-strategist': 'sha256:11c317a6c6ab6119452b2a96cfc3388d76edf72e2ab0843708e7974a21484f55',
+  'curiosity-loop': 'sha256:06ebe04ec3c32816e46f67857f1edbb811ae1260493a7e159dadfc427fea0f58',
+  'quick-wins': 'sha256:c80a7ce2eee8438ce0f5eca1299861ac4d4a27ad4355fc52fbad522e090d1315',
+  'papercut-finder': 'sha256:ed96e59d1c6f0c1571cfcdba2f8b29b19e950b02f96a6d25b787750b1c15edd9',
+};
+// The declared package version, pinned with the hash so a release cannot change one without the other.
+const PUBLISHED_VERSION = {
+  'personal-strategist': '2.0.0',
+  'curiosity-loop': '2.0.0',
+  'quick-wins': '2.0.0',
+  'papercut-finder': '1.1.0',
 };
 const SKILLS_DIR = new URL('../skills/', import.meta.url).pathname;
 // Mirrors `syncWorkflows()` in orbit/worker/objects/workflows.ts. Failing either one rejects the
@@ -216,7 +223,7 @@ test('the four shipped workflows report their published version and hash through
   for (const [skill, hash] of Object.entries(PUBLISHED)) {
     const w = found.get(skill);
     assert.ok(w, `${skill} is not discovered by the catalog`);
-    assert.equal(w.version, '1.0.0', `${skill} must report its published version`);
+    assert.equal(w.version, PUBLISHED_VERSION[skill], `${skill} must report its published version`);
     assert.equal(w.contentHash, hash, `${skill} must report its published §6.4 hash`);
   }
 });
@@ -256,7 +263,7 @@ test('the catalog the bridge posts to /workflows/sync carries version and conten
   assert.equal(post.body.complete, true);
   assert.equal(post.body.workflows.length, 4);
   for (const w of post.body.workflows) {
-    assert.equal(w.version, '1.0.0', `${w.skill}: version missing from the synced payload`);
+    assert.equal(w.version, PUBLISHED_VERSION[w.skill], `${w.skill}: version missing from the synced payload`);
     assert.equal(w.contentHash, PUBLISHED[w.skill], `${w.skill}: published hash missing from the synced payload`);
     // The extra fields must be additive: every pre-existing field still has to be there, and the
     // new ones must pass the validation the endpoint applies to them.

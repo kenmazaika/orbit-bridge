@@ -1,340 +1,398 @@
 ---
 name: quick-wins
-description: One high-leverage, low-attention decision per day, or none.
-version: 1.0.0
-author: Orbit
+description: Finds one opportunity that makes meaningful progress while costing the user almost no attention — investigates it, does the preparatory work, and leaves a single easy Inbox decision.
+version: 2.0.0
 license: MIT
 metadata:
   hermes:
-    tags: [workflow, proactive, inbox, delegation, quick-wins]
+    tags: [quick-wins, opportunities, orbit, inbox, preparation]
     workflow_id: wfdef_quick-wins
   orbit:
-    version: 1.0.0
+    version: 2.0.0
     workflow: explore
     label: Quick Wins
     result: other
+    destination: inbox
+    upstream_version: 2.2.0
+    upstream_sha256: 90f70d12d036669f8bbb1619707f8577f988144f66306b8414dac1532818b944
 ---
 
 # Quick Wins
 
-Find opportunities that are high-impact **relative to the human attention they require**, then hand the
-human one decision, not a project.
+Finds opportunities to make real progress toward something the user cares about, then does as much of the
+work as it safely can before asking for a decision.
 
-The name is misleading. "Quick" does not mean small or fast for the agent. An opportunity that costs the
-agent two hours and the human one approval is excellent. One that costs the agent five minutes but the human
-an afternoon is not.
+The scarce resource is the user's **attention**, not the agent's effort. Two hours of agent work for one
+minute of human attention is an excellent trade. Two minutes of agent work for twenty minutes of human
+attention is not a quick win at all. Low attention bounds the *human* step, never the ambition.
 
-**This is not a task generator.** It is opportunity discovery and delegation. Zero recommendations is a
-valid, successful run.
+## What this is
 
-**Real relevance is required.** The opportunity must touch the user's actual project, surface, or work — a
-named page, workflow, job, draft, dataset, or decision — not a generic improvement that could apply to
-anyone.
+- A discovery-and-preparation loop: investigate, verify, prepare, then present one easy decision.
+- Willing to abstain. Zero wins is a successful day.
 
-## Use when
+## What this is not
 
-- The user wants proactive opportunities surfaced as a single decision card.
-- They want the workflow to do the investigation and present one approval, not a backlog.
-- They want a daily Inbox surface that stays quiet when nothing is worth interrupting for.
+- Not a maintenance scanner, copy-editor, task generator, or backlog.
+- Not Personal Strategist (discovery), Curiosity (exposure), or Papercuts (friction register).
+- Not an actor. It prepares locally; it does not publish, send, submit, spend, or change production
+  systems without explicit authorization.
 
-## What it is not
+## Non-negotiables
 
-- Not a task manager, sprint planner, or "here are 10 things to do" generator.
-- Not a license to execute external actions. Approval is not authorization for publishing, spending,
-  destructive changes, or contacting third parties.
-- Not a quota. One is a ceiling, not a target.
-- Not a reward for the agent doing more work. The unit of value is the human's attention saved.
+1. **Optimise total human effort.** Include deciding, reading, reviewing, supplying information, approving,
+   executing, following up, and every future obligation the opportunity creates.
+2. **Ambition over tidiness.** New value or realised value beats small repairs.
+3. **Check the history first.** Do not re-propose what already failed without evidence it is different now.
+4. **Prepare before proposing.** Draft it, patch it, assemble it, or work out the exact steps — locally.
+5. **One decision awaiting attention.** Explicitly deferred opportunities do not count.
+6. **Evidence, not plausibility.** Verify against the live system, and verify that value could actually
+   flow. Abstain freely; no quota, no manufactured task.
 
-## Contract at a glance
+---
 
-| Key | Default | Meaning |
-|---|---|---|
-| Destination | `inbox` | One decision card with one human action. |
-| Schedule | Daily, 08:00 user-local | At most one new card per **calendar day**, however many runs fire. |
-| Volume | ≤1 card/day; zero valid | A quota of one is not a target of one. |
-| Gate | Weighted ≥80, impact ≥4, attention ≤2, confidence ≥3, risk acceptable | Hard floors; a high total cannot rescue a floor failure. |
-| State | `.orbit/workflows/quick-wins/` | Send ledger, seen proposals, runs, dedupe state. |
-| Runtime | Hermes or OpenClaw | The guard is a portable script; the destination is an adapter. |
+## 1. Understand what matters
 
-## Context discovery
+Read `config.yaml` beside this file or `QUICK_WINS_CONFIG`. State is `$QUICK_WINS_STATE` or `state.dir`
+(installed default `.orbit/workflows/quick-wins`; else `~/.local/state/quick-wins/`). Config is
+user-owned: never overwrite it.
 
-Do not assume a specific product, repository, or analytics stack. Discover what exists:
+Recommended: intent map, work map, vault, chat and memory, Orbit (Inbox, Work, Feed, artifacts, feedback),
+repositories, analytics, authorized email. Maps are optional. Where Personal Strategist or Curiosity keep
+their own output, it may be read as an optional source of leads — never a dependency, and never an
+invitation to build more orchestration.
 
-1. **Goals and preferences** — the live goals, constraints, and what the user said they do **not** want.
-2. **Active surfaces** — the actual page, repository, workflow, job, draft, dataset, or product surface
-   that could advance a goal.
-3. **Actual evidence** — open the thing. A URL, a file, a number, a quote from the live system. The maps
-   are direction, not inventory.
-4. **Prior cards and dispositions** — what was proposed, what was accepted, what was dismissed, and why.
-5. **Open work** — anything already in progress that would make this a duplicate or a distraction.
+Build a short **priority list**: the user's ends (publication growth, audience, product adoption, revenue,
+health, learning) and the means that serve them (agent infrastructure, tooling). Do not assume the
+infrastructure is the goal merely because it receives attention. Nothing here may be hardcoded to one
+user's projects.
 
-Full ladder: `references/context-discovery.md`.
+Then ask the question that decides where to look: **is the bottleneck creating value, or realising value
+from what already exists?** Published work, existing assets, an existing audience and an existing product
+are candidates for realisation, not just raw material for something new.
 
-### Tiers
+Progressive discovery: index first, then follow what matters. Never bulk-read a vault.
 
-| Tier | Behaviour |
+| Context | Behavior |
 |---|---|
-| **Rich** | Goals and at least one live surface are available. Full pipeline, 3–7 candidates. |
-| **Moderate** | One category is strong. Narrow to 2–4 candidates; label inferred goals; require live evidence. |
-| **Sparse** | No goals and no usable surface. Do not send a recommendation. Write a coverage note and, at most once per 30 days, one setup card asking for the single missing input. |
+| Rich | Use maps and live systems; verify against real artifacts. |
+| Moderate | Reconstruct priorities from chat, memory, files, activity. |
+| Sparse | Prefer opportunities that need little personalization; abstain rather than invent. |
 
-Never manufacture a candidate to satisfy the schedule. Never present a generic improvement as if it were
-grounded in the user's work.
+If no ends or means are derivable, record an empty priority list and treat every candidate as
+unverifiable: abstain. Do not invent a priority to give the run something to chase.
 
-## Pipeline
+---
 
-### 0. Guard first
+## 2. What has already been tried
 
-Before discovery, read the send ledger and the destination:
+Read `experiments.md` in the state directory before proposing anything: the ledger of approaches, what was
+attempted, and what actually happened. Keep it current — every executed opportunity earns an entry.
+
+Classify each approach:
+
+- **Untested** — never attempted, worth considering on its merits.
+- **Worked** — produced measurable value; repeat with variation.
+- **Failed** — attempted and measurably returned little; do not propose a variation without evidence that
+  something material changed (different mechanism, different audience, different timing or conditions).
+- **Uncertain** — attempted, outcome never measured. Say so; do not call it a success or a failure.
+
+Rules:
+
+- Actual outcome data outranks general advice about what "should" work.
+- One failed experiment does not blacklist a whole channel. Judge the mechanism, not the label.
+- If the only difference between a candidate and a failed attempt is packaging, it is the same attempt.
+- Where data is missing, mark the uncertainty and lower the confidence of the claim.
+
+---
+
+## 3. Kinds of progress
+
+Meaningful progress is not one shape. Search across these outcomes — illustrative, not a rotation
+schedule, and never a quota:
+
+- **create** new value (an artifact, capability, or body of work worth having)
+- **distribute** value that already exists to people who would want it
+- **experiment** to resolve a real uncertainty in the user's work
+- **relate** — one concrete, plausible relationship worth starting
+- **adopt** — help a specific person or group actually get value from the product
+- **convert** existing attention into a lasting relationship
+- **compound** existing assets so they are worth more than they are today
+
+At least consider both sides of the ledger: something new, and something already owned that is
+under-realised. If the user has a body of published work and little reach, realisation usually matters
+more than more creation.
+
+**Do not let one shape become the house style.** A run of datasets, repositories, research reports or blog
+posts is as lazy as a run of directory submissions. Each candidate must earn its own mechanism.
+
+**Maintenance belongs elsewhere.** Stale docs, minor copy corrections, config tidying and routine
+housekeeping are Papercuts or backlog work. A one-line fix is a quick win only when it unblocks something
+that matters.
+
+### Credible path to impact
+
+Creating something useful and publishing it does not mean anyone will see it. For every candidate, name:
+
+- **who** specifically benefits,
+- **how** they would discover it,
+- **why** they would engage rather than scroll past,
+- and what would measurably change.
+
+Certainty is not required; a mechanism is. Where the assumption is testable, prefer a small experiment
+over a large commitment. If the mechanism is "more exposure", keep looking.
+
+A strong pattern, when it appears honestly: an identifiable beneficiary, demonstrated interest rather than
+hypothetical demand, a verified obstacle, a credible route to a real outcome, and little human attention
+required. Treat it as a preference signal, never a requirement, and never hardcode it to a particular
+person or product.
+
+### Look outside the user's world
+
+Do not limit discovery to directories, community posts, backlinks and conventional promotion. Investigate
+unfamiliar ecosystems, complementary audiences, independent creators who succeeded on their own terms, and
+distribution mechanisms outside the user's immediate industry. Borrow Curiosity's transferable-domain lens
+— same ambition, different world — but here it must yield something executable, not inspiration.
+
+### Availability is not opportunity
+
+A directory accepting free submissions, a forum accepting posts, or an open call proves only that a door
+is unlocked. Respect community rules; never propose spam, mass outreach, or indiscriminate promotion.
+
+---
+
+## 4. Investigate and verify
+
+Targets for rich context: 4–6 opportunity areas, 6–12 concrete candidates, real searches and artifact
+inspection, spread across different kinds of progress rather than one. Sparse context: zero candidates is
+valid — never pad a list to hit a target.
+
+For each serious candidate verify:
+
+- it exists right now — open the live page, thread, repo, dashboard, database; never trust a map, a
+  status doc, or a previous run's claim
+- it has not already been done (Orbit dispositions, Work, git, live pages)
+- it fits a stated priority
+- the capability and access exist
+- a plausible mechanism connects the action to the value
+- the remaining human effort is genuinely low — including ownership (below)
+- there is no hidden dependency that turns it into a project
+
+### Ownership cost
+
+Low approval effort is not low total effort. Estimate everything the opportunity creates after approval:
+maintenance, support, review, future updates, an audience expecting more, a repository needing care.
+
+Prefer self-contained work that ends when it is done. Another repository, service, publication or recurring
+commitment is justified only when the value clearly outweighs the ongoing obligation. Say so explicitly on
+the card when an opportunity creates one.
+
+---
+
+## 5. Prepare
+
+Do the work before the card:
+
+- draft the reply, post, pitch, or email (do not send)
+- design the experiment, including what would be measured
+- prepare the submission package and check its requirements
+- assemble the evidence and links
+- produce the content, patch, or artifact in a local file
+- determine the exact execution steps and any approval needed
+- test the change locally where safe
+
+Rules:
+
+- Stay inside authorized boundaries. No publishing, sending, submitting, spending, or production changes.
+- Do not rebuild capabilities that already exist; use the current tools and skills.
+- If it cannot be prepared without substantial human work, it is probably not a quick win.
+
+Any artifact derived from the user's private state must be anonymized by a reproducible transform and
+approved before release. Never publish raw personal data. Check the transformed output for residual
+identifiers (emails, names, hostnames, paths) with a grep pass; never trust the transform on its own.
+
+Record the prepared artifact path so a Work session can pick it up without repeating the investigation.
+
+---
+
+## 6. The Inbox card
+
+Default: an Orbit Inbox decision item. The Inbox offers three outcomes, and the card must carry
+enough detail for the product to tell them apart:
+
+| Outcome | When this card is the right shape | What the card declares |
+|---|---|---|
+| **Mark as read** (`read`) | The finding is worth knowing, nothing is prepared, and nothing needs doing. One tap clears it. | No `next_steps`; `action: "read"` |
+| **Read + move to Work** (`work`) | The next step needs judgment, a longer plan, or any external action: publishing, sending, contacting, spending, production change. | `action: "work"`, `next_steps`, `effort`, `artifact` |
+| **Read + execute** (`act`) | One small, safe, local, reversible step, fully prepared, that needs nothing but approval. | `action: "act"`, `execution.mode: "execute"`, `execution.steps`, `execution.verification` |
+
+Default to `work` when in doubt. `act` is only for what §5 already allowed to prepare locally and §6
+forbids from publishing, sending or spending; anything that reaches a third party, costs money, or
+changes production stays `work`. Offer only the actions the card supports — a `read` card gets "Mark as
+read" alone; a `work` card gets "Mark as read" and "Move to Work"; an `act` card adds "Execute".
+
+80–150 words:
+
+- a short, specific title
+- what was discovered, in one or two lines
+- why it matters to this user, tied to a stated end
+- what has already been prepared
+- exactly what the user needs to do
+- expected remaining human effort, including any ongoing ownership
+
+Direct links to evidence or the prepared artifact. No scoring tables, candidate comparisons, or process
+narration. No unsupported impact projections. The decision should take about 30 seconds; the value behind
+it need not be small.
+
+Moving to Work is not blanket authorization for external actions; the Work session must still respect the
+normal approval boundary.
+
+### Delivery contract (Orbit adapter)
+
+Where an Orbit adapter is configured (`delivery.adapter: orbit`, or the shorthand `orbit.enabled: true`),
+send exactly one card:
 
 ```bash
-python3 scripts/quickwins_guard.py check \
-  --state state/quickwins.json \
-  --date 2026-12-05 \
-  --key qw-2026-12-05-<slug>
+orbit inbox send \
+  --type decision \
+  --title "<verb phrase: what changes>" \
+  --summary "<one sentence: the opportunity>" \
+  --text "<2-3 short paragraphs: what was found, what is prepared, what you do>" \
+  --actions "Mark as read" --actions "Move to Work" --actions "Execute" \
+  --id "qw-<date>-<slug>" \
+  --source quick-wins \
+  --details '{"action":"act","why":"...","effort":{"agent":"...","human":"...","ongoing":"..."},"execution":{"mode":"execute","steps":["..."],"verification":"..."},"next_steps":["1. …"],"artifact":"/abs/path","links":[{"label":"…","url":"…"}]}'
 ```
 
-Interpretation:
+Drop `--actions "Execute"` unless the card really is `act`, and drop the `execution` object with it.
+`details.action` is what the Inbox reads to choose the default button; the actions list must agree with
+it.
 
-| Result | Exit | Action |
-|---|---|---|
-| `allow` | 0 | Proceed. |
-| `held` | 11 | A card already left the workflow today. Write `00-held.md`, name the best candidate, stop. |
-| `duplicate` | 10 | This key was already sent. Stop. |
-| `reconcile` | 12 | An intent or unknown outcome exists. Read the destination by idempotency key, then record `sent` or `failed` before doing anything else. |
-| `denied` | 13 | State is unreadable or corrupt. Send nothing. |
+Then read the card back to confirm it exists, pending, with both actions and the `details` payload intact.
+Never pass `--help` to `inbox send` (it creates an empty card). If the send fails or the CLI is absent,
+fall back to a local card file and report it — never bypass approval.
 
-If the destination cannot be read, treat the state file as the source of truth and send nothing. A send
-with an unknown outcome is never retried blindly.
+The `--id` must be the deterministic key recorded in state; a rejected duplicate send is correct. If
+nothing cleared the gate, write no card at all.
 
-### 1. Context brief
+---
 
-Write `00-context.md` (≤12 lines): the 2–3 live goals, the surfaces that could advance them, what was
-actually opened, prior card/disposition state, and coverage gaps. Label inferred goals.
+## 7. Editorial gate
 
-### 2. Generate candidates
+- Does this create or realise meaningful value, rather than restore something?
+- Is it concrete, verified against the live system, and is the impact path credible?
+- Is it already known to fail in this user's history — and is this genuinely different?
+- Can the agent do most of the work?
+- Is the remaining human attention genuinely low, including future obligations?
+- Would the user be glad the agent spent two hours finding and preparing this?
+- Is there a credible path from approval to a finished outcome?
 
-Generate 3–7 candidates. For each, write the evidence actually gathered — a URL, a file, a number, a quote
-from the live system. **No evidence, no candidate.**
+Verified, easy and marginally beneficial is not enough. If it would not survive "why did you interrupt me
+for this?", publish nothing.
 
-Good candidates are specific: "the signup form on the highest-traffic post posts to a list with no
-automation attached, so a reader who asks for the sequence receives nothing" is a candidate. "Improve
-conversion" is not.
+---
 
-### 3. Effort classification
+## 8. Queue hygiene
 
-Classify each candidate as exactly one:
+Every proposal carries a status: `proposed` (awaiting the user), `deferred` (the user has deliberately
+parked it), `moved-to-work`, `completed`, `obsolete`, `superseded`, `dismissed`.
 
-- **AGENT-COMPLETABLE** — the workflow can finish it under the user's standing authorization, with no human
-  choice. If standing authorization is not configured, treat it as HUMAN-DECISION with the action "approve
-  execution".
-- **HUMAN-DECISION** — the outcome turns on a choice only the user can make: priority, wording, spend,
-  publishing, contacting a person, or any step outside standing authorization. This is the only class that
-  may become a card.
-- **NOT-WORTH-INTERRUPTING** — fails a floor, evidence too weak, or busywork. Drop before scoring.
+- Reconcile local state with actual Orbit dispositions before publishing.
+- Only `proposed` counts against the limit. If one decision is awaiting attention, do not publish another
+  unless it is genuinely time-sensitive; keep the discovery locally.
+- **Deferred is not ignored.** Mark a card `deferred` only on the user's explicit word or a recorded
+  decision; never infer deferral from silence. A deferred card stays open, is not re-presented, and never
+  blocks new opportunities.
+- Never re-present a dismissed or repeatedly ignored idea without materially new evidence.
+- Do not dismiss, close or delete user-visible cards without authorization.
+- If an outstanding card looks resolved or obsolete, recommend a disposition with evidence rather than
+  acting silently.
+- A card that has sat unanswered beyond the freshness window is reported as awaiting disposition and stops
+  counting as a fresh interruption, so a stale queue cannot block the loop forever.
 
-Every candidate row carries `effort` and a one-line justification. Every card's `details.effort` begins
-`HUMAN-DECISION ·`. If any step needs the user, the class is HUMAN-DECISION — never AGENT-COMPLETABLE. This
-narrows what may be carded; it never widens authorization.
+---
 
-### 4. Score
+## 9. Learning from outcomes
 
-Use `references/rubric.md`. Weighted score across strategic alignment (20), potential impact (25), human
-attention (20, inverted), agent autonomy (15), confidence (10), feasibility (5), risk (5), timeliness (5),
-normalised to 100.
+Use available evidence: executed, completed, dismissed, ignored, took longer than expected, actually
+helped. Moving to Work is not proof of value; an ignored card is not proof of a bad idea. Record what
+happened in `experiments.md`, adjust discovery and effort estimates, and do not rewrite this skill from
+single events.
 
-Hard floors:
+---
 
-- **impact ≥4** — below this it is busywork, however cheap;
-- **human attention ≤2** — 3 or worse means the human is doing the work;
-- **confidence ≥3** — unverified opportunities must be investigated further, not recommended;
-- **risk acceptable** — no irreversible or external action bundled into a "quick win".
+## 10. Delivery and state
 
-Recommend only at **≥80** with all floors met.
+Scheduled: one private Orbit Inbox decision item, at most one. Manual: reply in conversation.
 
-### 5. Dedupe — three checks
+**Development and dry runs** produce a local card unconditionally and publish nothing; suppress-on-
+outstanding is the live run's rule. Give each dev run its own `QUICK_WINS_STATE` so test proposals never
+pollute the production queue.
 
-Before sending, check all three:
+Idempotency: deterministic key from the opportunity's evidence (target + action + artifact hash); check
+before creating. Keep the prepared artifact and research record locally first.
 
-1. **State ledger** — every proposal ever made, with disposition and subject fingerprint.
-2. **Live destination** — open cards and recent outbox items; match on subject fingerprint, not just title.
-3. **Open work/artifacts** — anything already in progress that this would duplicate or distract from.
+State outside the package: `~/.local/state/quick-wins/` (or `QUICK_WINS_STATE`). `state.dir` is
+authoritative; the v1 `run.state` (a vault `seen.json`) is legacy and read only for reconciliation:
+`state.json` (proposals and statuses), `experiments.md`, `runs/<date>/` (context, candidates, research,
+artifacts, card).
 
-Rules:
+Helper: `scripts/qw.py pending-count|dup|add|outcome|defer|list`. `pending-count` counts only decisions
+awaiting attention.
 
-- The same opportunity may not be re-proposed unless circumstances materially changed: new evidence, a new
-  surface, or an explicit "not now" rather than "no".
-- A candidate whose subject duplicates an open card is **held**, not sent.
-- An unanswered card is neither approval nor rejection.
-- A retired card may not be re-proposed without materially changed evidence.
+---
 
-### 6. Send once, with retry protection
+## 11. Models and degradation
 
-1. Choose a stable key: `qw-<date>-<slug>`.
-2. Record `intent` **before** the destination call:
+A capable reasoning model for discovery and preparation; record the actual model in the run record.
 
-```bash
-python3 scripts/quickwins_guard.py record \
-  --state state/quickwins.json --date <date> --key <key> --subject "<subject>" --status intent
-```
-
-3. Send the card with the key as the destination idempotency key.
-4. Read it back and verify id, title, actions, and details.
-5. Record `sent` on success, `failed` on a definite failure, `unknown` if the outcome is ambiguous.
-
-If the destination call times out, do not resend. Record `unknown` and reconcile next run by reading the
-destination for the key.
-
-**Per-day cap:** at most one new card per calendar day, however many runs fire. Every later run writes
-`00-held.md` and stops.
-
-### 7. Record
-
-Write `01-verdict.md` with the one recommendation, score, floors, evidence, what the human does, what the
-agent will do on approval, honest limits, and the rejected candidates. Append to `state/seen.json`. Commit
-or persist the run according to the runtime's convention.
-
-## The card contract
-
-One card, readable on a phone in under 20 seconds. The card is the approval surface; `details` is the work
-handoff.
-
-```markdown
-**Title:** <verb phrase: what changes>
-**Summary:** <one sentence: the opportunity>
-**What the agent will do:** <the actual work, 2–3 short paragraphs max>
-**What the human does:** <one approval, one spend, one external send, one public claim, or one choice
-between two named options>
-**Actions:** Move to work · Not now
-```
-
-`details`:
-
-```json
-{
-  "why": "<the goal + the evidence that this is real>",
-  "goal": "<the outcome, one line>",
-  "effort": "HUMAN-DECISION · <agent effort> · <human effort>",
-  "expected": "<what improves, and how it would be measured>",
-  "next_steps": ["1. …", "2. …", "3. …"],
-  "links": [{"label": "…", "url": "…"}]
-}
-```
-
-Rules:
-
-- Title is the change, not the topic: "Give the post a working signup CTA", not "Newsletter".
-- Never put the rubric, the candidate list, or raw research in the card.
-- Evidence lives in `details.why` and `details.links` — one line each, not a report.
-- Say what the human must do in one sentence. If it is more than one approval or one answer, the
-  opportunity fails the attention floor and should not be sent.
-- If the card asks for approval to execute work the agent can do, say so plainly. Do not disguise a config
-  edit as an unavoidable human decision.
-
-## Duplicate prevention
-
-Three checks before any card:
-
-1. **State ledger** — every proposal, its subject fingerprint, disposition, and key.
-2. **Live destination** — open cards and recent outbox items, matched on subject fingerprint rather than
-   exact title.
-3. **Open work/artifacts** — anything already in progress that the card would duplicate or distract from.
-
-Rules:
-
-- The same opportunity may not be re-proposed unless circumstances materially changed: new evidence, a new
-  surface, or an explicit "not now" rather than "no".
-- A candidate whose subject duplicates an open card is held, not sent.
-- An unanswered card is neither approval nor rejection.
-- A retired card may not be re-proposed without materially changed evidence.
-
-Full ledger schema and aging rules: `references/dedupe-and-cap.md`.
-
-## Aging lifecycle
-
-At the start of every run, age every proposal still pending with no disposition:
-
-| Age | Action |
+| Missing | Behavior |
 |---|---|
-| 0–2 days | Leave it. It does not block a new card today; do not nudge and do not duplicate. |
-| 2 days, materially new evidence on the same opportunity | Re-surface **once**: one replacement card citing the original id and the new evidence; mark the old entry `superseded`; the re-surface spends today's one-card budget. |
-| 2 days, no materially new evidence | Leave it. Do not nudge, do not duplicate. |
-| 3+ days | Retire it locally: `status: retired-unanswered`, with the check date and reason. A human-only close stays human-only; the local record stops blocking the slot. |
+| Maps | Reconstruct priorities from other evidence; prefer opportunities that need little personalization. |
+| Orbit | Local card file; report in conversation. |
+| Web | Internal opportunities only; abstain if nothing meaningful. |
+| State unwritable | Run read-only, deliver, report. |
+| No context | One clarifying question if interactive; abstain if scheduled. |
 
-An unanswered card is never counted as consent. A retired card is never silently re-sent.
+---
 
-## Abstention contract
+## 12. Run checklist
 
-Write `00-none.md` and stop when:
+1. Config, priorities, and the create-vs-realise question.
+2. Read `experiments.md`; note what failed, what worked, what is untested.
+3. Reconcile queue; count only decisions awaiting attention.
+4. 4–6 areas and 6–12 candidates, spread across kinds of progress, verified live.
+5. Prepare the strongest candidate; estimate ownership cost.
+6. Editorial gate, including "was this worth the agent's two hours?".
+7. Card (80–150 words) + links + artifact path.
+8. Dedupe, publish one, record state and the experiment.
 
-- no candidate clears the gate or a hard floor;
-- the best candidate is not worth interrupting for;
-- context is sparse and no grounded opportunity exists;
-- the guard says a card already left today;
-- the destination is unavailable and the fallback cannot deliver;
-- the candidate duplicates an open card or open work.
+**Success is meaningful progress for almost no attention — or the judgment to stay quiet.**
 
-A schedule is not a reason to produce a recommendation. Zero cards is a successful day.
+---
 
-## Feedback and learning
+## 13. Orbit integration
 
-Read dispositions and reasons where the destination exposes them: moved to work, marked read, dismissed,
-declined, executed, no action, acknowledged. Distinguish:
+This is the Orbit distribution of the validated upstream package (`quick-wins` 2.2.0, MIT). Everything
+above is the upstream behaviour, unchanged. This section adds only what Orbit owns — destination,
+scheduling, packaging, and the Inbox outcome vocabulary in §6.
 
-- **accepted/executed** — the opportunity landed; do not re-propose unless materially changed.
-- **dismissed/declined** — needs materially new evidence, not a rewording.
-- **no disposition** — unknown; not positive.
-- **reason given** — turn it into a small dated rule; never ask the user to justify a decision.
+**Workflow identity.** `wfdef_quick-wins` (legacy alias `orbit.workflow.quick-wins`). Package version
+`2.0.0`. `workflow.json` beside this file carries the default schedule, destination, state directory and
+deterministic components.
 
-A single disposition is an anecdote, not a rule. Do not overfit the next card to one reaction.
+**Scheduling belongs to the installer.** This skill never writes a scheduler entry and never assumes a
+cadence. Interactive runs answer in the conversation; scheduled runs use the Inbox card in §6. §10's
+state directory is `$QUICK_WINS_STATE` (installed default `.orbit/workflows/quick-wins`).
 
-## State layout
+**Abstention is success.** Zero cards is a successful day (§4, §7, §8). Never manufacture a card to
+prove the schedule fired, and never turn an FYI into a decision because the queue looks empty.
 
-```
-<state_dir>/
-├── config.json                 # user overrides: focus, schedule, destination, sources
-├── quickwins.json              # send ledger: intent / sent / failed / unknown
-├── seen.json                   # every proposal, subject fingerprint, disposition
-└── runs/<date>/
-    ├── 00-context.md
-    ├── 00-candidates.md
-    ├── 00-held.md | 00-none.md
-    └── 01-verdict.md
-```
+**Upgrade.** State is user-owned: keep `state.json`, `experiments.md` and `runs/` across upgrades, and
+never overwrite a user's config or their deferred/dismissed decisions. Report the installed version and
+content hash through the runtime's verification path; never report a version this package does not
+declare.
 
-`config.json` and `seen.json` are user-owned; preserve them across upgrades.
-
-## Failure handling
-
-- **Guard denied** → send nothing; report the state problem.
-- **Destination send fails** → record `failed`; retry once if the failure is definite and transient. If the
-  outcome is unknown, record `unknown` and reconcile next run.
-- **Read-back fails** → treat the card as unconfirmed; do not announce success; reconcile by key.
-- **State write fails after send** → record `unknown`; next run reconciles by key.
-- **Retry a failed step at most twice.** After that, hold the day with a reason.
-
-## Versioning and installation
-
-- Package version: `1.0.0`. Workflow id: `wfdef_quick-wins` (legacy alias `orbit.workflow.quick-wins`).
-- `workflow.json` carries the stable id, version, schedule, destination, and deterministic component.
-- Installation, schedule idempotency, and distribution belong to the packaging workflow. This skill never
-  writes a scheduler entry itself.
-- On upgrade: preserve `config.json`, `seen.json`, and the send ledger; migrate state by schema version;
-  never duplicate a schedule or overwrite the user's focus.
-
-## Boundaries
-
-- Advice and one decision card. Never execute an external action without explicit authorization.
-- No paid services, no new vendors, no secrets in a card.
-- No manufacturing, no repeats without new evidence, no busywork, no hidden work.
-- Approval is not authorization for publishing, spending, destructive changes, or contacting third parties.
-  Those keep their own checkpoints.
-
-## References
-
-- `references/context-discovery.md` — source ladder and tier behaviour.
-- `references/rubric.md` — the weighted gate, floors, and anti-patterns.
-- `references/dedupe-and-cap.md` — the send ledger, per-day cap, retry protocol, and aging rules.
-- `references/examples.md` — representative card, abstention, and held record.
-- `scripts/quickwins_guard.py` — the deterministic cap and retry guard.
-- `tests/test_quickwins_guard.py` — the guard's regression suite.
+**Optional context stays optional.** The Intent Map, Work Map, vault, chat and memory are sources in
+§1, never prerequisites: with none of them the skill prefers opportunities that need little
+personalisation and abstains rather than inventing a priority.

@@ -1,60 +1,24 @@
 {
   "schema_version": 2,
   "skill_name": "curiosity-loop",
-  "version": "1.0.0",
-  "description": "Two-stage proactive research: Stage A selects one question, Stage B researches it independently, an editorial gate publishes or rejects.",
   "runtimes": [
     "hermes",
     "openclaw"
   ],
   "entrypoint": "SKILL.md",
-  "default_schedule": {
-    "kind": "daily",
-    "frequency": "daily",
-    "time": "08:00",
-    "weekday": null,
-    "cron": "0 8 * * *",
-    "timezone": "user-local"
-  },
   "destination": {
     "primary": "feed",
     "fallback": "outbox"
   },
-  "state_dir": ".orbit/workflows/curiosity-loop",
-  "deterministic_components": [
-    "scripts/validate_commission.py"
-  ],
-  "context_discovery": "references/context-discovery.md",
-  "stage_a_contract": "references/stage-a-commission.md",
-  "stage_b_protocol": "references/stage-b-research.md",
-  "editorial_gate": "references/editorial-gate.md",
-  "feedback_contract": "SKILL.md#feedback-and-learning",
-  "abstention_contract": "SKILL.md#abstention-contract",
-  "config_optional": [
-    "focus",
-    "schedule",
-    "destination",
-    "sources",
-    "seeds",
-    "lenses",
-    "context_window_days"
-  ],
-  "requires": {
-    "python": ">=3.10",
-    "network": "required for Stage B research",
-    "fresh_context": "required for Stage B; report isolation failure rather than faking it",
-    "destination_api": "optional; falls back to local outbox"
-  },
-  "tests": "tests/test_validate_commission.py",
+  "timezone": "user-local",
   "workflow_definition_id": "wfdef_curiosity-loop",
   "legacy_workflow_ids": [
     "orbit.workflow.curiosity-loop"
   ],
-  "label": "Curiosity Loop",
   "catalog": {
     "workflow": "explore",
-    "label": "Curiosity Loop",
-    "result": "other"
+    "result": "other",
+    "label": "Curiosity"
   },
   "install": {
     "runtimes": [
@@ -66,5 +30,48 @@
     ],
     "state_dir": ".orbit/workflows/curiosity-loop"
   },
-  "docs": "SKILL.md"
+  "docs": "SKILL.md",
+  "version": "2.0.0",
+  "description": "Inspiration from outside your bubble: concrete examples from other fields that share something with your own ambitions.",
+  "default_schedule": {
+    "kind": "daily",
+    "frequency": "daily",
+    "time": "08:00",
+    "weekday": null,
+    "cron": "0 8 * * *",
+    "timezone": "user-local"
+  },
+  "state_dir": ".orbit/workflows/curiosity-loop",
+  "deterministic_components": [
+    "scripts/curiosity.py",
+    "scripts/finalize.py"
+  ],
+  "context_discovery": "SKILL.md#1-context-is-a-compass-not-a-boundary",
+  "output_contract": "SKILL.md#12-orbit-integration",
+  "delivery_contract": "SKILL.md#9-delivery-and-state",
+  "editorial_gate": "SKILL.md#8-editorial-gate-and-novelty",
+  "abstention_contract": "SKILL.md#8-editorial-gate-and-novelty",
+  "stage_a_contract": "references/commissioning.md",
+  "stage_b_protocol": "references/independent-research.md",
+  "config_optional": [
+    "focus",
+    "schedule",
+    "destination",
+    "sources",
+    "seeds",
+    "lenses",
+    "context_window_days"
+  ],
+  "requires": {
+    "python": ">=3.10",
+    "network": "required for discovery and research",
+    "fresh_context": "required for Stage B; report isolation failure rather than faking it",
+    "destination_api": "optional; falls back to local outbox"
+  },
+  "label": "Curiosity",
+  "provenance": {
+    "upstream": "curiosity-loop",
+    "upstream_version": "0.6.1",
+    "upstream_sha256": "d8737d44bdc4bc7545993647ec135670c61eb5dbd7b4151186da36a38727829d"
+  }
 }

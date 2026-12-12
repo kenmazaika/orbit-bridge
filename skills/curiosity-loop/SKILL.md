@@ -1,396 +1,408 @@
 ---
 name: curiosity-loop
-description: Two-stage research loop: pick a question, research it blind.
-version: 1.0.0
-author: Orbit
+description: Finds how people in other domains pursue the same ambitions the user has — concrete examples, briefly told. Two stages, independent research, at most one dispatch per day.
+version: 2.0.0
 license: MIT
 metadata:
   hermes:
-    tags: [workflow, proactive, research, feed, two-stage]
+    tags: [curiosity, discovery, inspiration, research, feed]
     workflow_id: wfdef_curiosity-loop
   orbit:
-    version: 1.0.0
+    version: 2.0.0
     workflow: explore
-    label: Curiosity Loop
+    label: Curiosity
     result: other
+    destination: feed
+    upstream_version: 0.6.1
+    upstream_sha256: d8737d44bdc4bc7545993647ec135670c61eb5dbd7b4151186da36a38727829d
 ---
 
 # Curiosity Loop
 
-A research workflow with two deliberately separated stages:
+**Expand the user's world, not just their knowledge of the world they already inhabit.**
 
-- **Stage A** finds at most one question worth the user's attention and commissions a neutral brief.
-- **Stage B** starts in a fresh context, reads only that brief plus its own protocol and live sources, and
-  researches it independently.
+This skill goes looking — in unfamiliar neighborhoods, at real artifacts, at people and projects the
+user would not stumble on — and brings back one thing worth their attention. It is not a personalized
+encyclopedia, a literature review, a consulting report, or a second Personal Strategist.
 
-The separation is the point. The researcher must not inherit the reasoning that produced the commission.
-Do **not** collapse the two stages into one prompt, one context, or a generic "research this topic" pass.
-If the runtime cannot provide a fresh Stage B context, the workflow reports that it cannot run rather than
-faking independence.
+The test is whether the reader thinks: *I didn't know that existed. I would never have thought of that.
+I want to see more of this.*
 
-## Use when
+## What this is
 
-- The user wants a proactive research workflow that produces one genuinely new question, not a digest.
-- They want question selection and research execution judged separately.
-- They want a private Feed artifact, not a task, an inbox card, or a public blog post.
+- A discovery engine with two stages: **commission** (find something real and interesting) and
+  **investigate** (understand it deeply in a fresh session).
+- Flexible in output: a curated collection of exceptional examples, a profile of a person and their work,
+  a comparison of genuinely different approaches, a cross-domain practice, a visual tour, or an explainer.
+- Allowed to be inspiring without being useful to any current project.
 
-## What it is not
+## What this is not
 
-- Not a generic facts digest, news roundup, or "explain this industry" loop.
-- Not a task generator. It never creates a task, ticket, or inbox card.
-- Not a single-stage researcher. Selection and execution stay separate.
-- Not a quality claim. The Stage A form contract improves form compliance; its subjective benefit is
-  **unvalidated**. See `references/stage-a-commission.md`.
+- Not a task list, growth plan, product recommendation, or project audit.
+- Not a survey of whatever the user already works on.
+- Not an academic summarizer. Papers are one source among many, never the default.
+- Not an actor. It reads public material and reports; it never contacts anyone, publishes publicly outside
+  its private Feed, or changes a project.
 
-## Contract at a glance
+## Non-negotiables
 
-| Key | Default | Meaning |
-|---|---|---|
-| Destination | `feed` | One private Feed artifact or nothing. |
-| Stage A schedule | Daily, 06:00 user-local | Discovery and commissioning. At most one commission per day. |
-| Stage B schedule | Daily, 07:30 user-local | Independent research, editorial gate, finalize. |
-| Finalize sweep | Daily, 08:30 user-local (optional) | Deterministic backstop for a PUBLISH verdict whose Stage B died before finalize. |
-| Volume | ≤1 question/day; zero valid | A no-question day is a successful Stage A run. |
-| Gate | Weighted ≥80%, usefulness ≥4, discovery ≥4, evidence ≥3 | Plus the editorial gate's weighted ≥80%, usefulness ≥4, evidence ≥4, no major factual issue, not a duplicate. |
-| State | `.orbit/workflows/curiosity-loop/` | Question ledger, commissions, audits, research, editorial verdicts, runs. |
-| Runtime | Hermes or OpenClaw | Stage separation is a context boundary, not a specific API. |
+1. **Two stages, two sessions.** Stage A discovers and commissions; Stage B investigates independently.
+2. **Real discoveries, not abstract questions.** Every candidate traces to something actually encountered:
+   a link, a work, a person, a place, a dataset, an artifact.
+3. **One dispatch at most.** Abstention is a pass at either stage.
+4. **Inspect the thing itself.** Look at the site, the product, the work, the interview — not only writing
+   about it.
+5. **Verify existence and description.** Links resolve; the artifact is what you say it is.
+6. **Novelty over familiarity.** Prefer territory the user has not been shown before.
+7. **Portable.** No user-specific content in this package.
 
-## The separation invariant
+---
 
-| Stage A may read | Stage B may read |
-|---|---|
-| goals, projects, activity, notes, product history, prior questions, seeds | the commission file |
-| its own audit notes | the Stage B protocol (`references/stage-b-research.md`) |
-| external sources for discovery | live external sources |
-| prior published items for novelty | the editorial gate's criteria |
+## 1. Context is a compass, not a boundary
 
-Stage B must **not** read the Stage A audit file, the selector's context notes, the user's goals document,
-the full question history, or previous runs. If a tool result surfaces them, ignore the content. Independence
-means independent judgment, not ignorance of the use case: the commission may describe the application
-context, and that is intentional.
+Read `config.yaml` beside this file or `CURIOSITY_CONFIG`. Every path is optional. State lives in
+`$CURIOSITY_STATE` or `state.dir` (installed default `.orbit/workflows/curiosity-loop`, from
+`workflow.json`; else `~/.local/state/curiosity-loop/`). Config is user-owned: never overwrite it.
 
-The editorial gate runs after Stage B and may see the commission, the research record, the Stage A audit
-file, and the user's focus. It judges relevance, so it is allowed context that the researcher was denied. It
-scores; it does not publish or change state.
+Recommended: intent map (interests, values), work map (current work), vault (durable knowledge, previous
+research), chat and memory, Orbit history, local files and repositories.
 
-## Context discovery (Stage A only)
+Use context to infer:
 
-Use the same adaptive ladder as the other workflows, but weight it toward:
-
-1. **Goals and live decisions** — what the user is trying to make happen, and what belief or decision a
-   finding could move.
-2. **Actual artifacts** — 2–4 real things: a recent document, product surface, workflow, page, dataset, or
-   open decision. Sample them; do not ingest a whole knowledge base.
-3. **Prior questions and published items** — the novelty ledger. Compare mechanism *and* application.
-4. **Seeds** — links or notes the user supplied. Consume unread seeds first; they are leads, not conclusions.
-5. **External scan** — deliberately outside the usual neighbourhood. Not another roundup of the same
-   industry.
-
-Full ladder and tier rules: `references/context-discovery.md`.
-
-### Tiers
-
-| Tier | Behaviour |
-|---|---|
-| **Rich** | Goals and actual artifacts are available. Four lenses, 4–6 candidates, full gate. |
-| **Moderate** | Only one category is strong. Three candidates; application context must be concrete; label inferred goals. |
-| **Sparse** | No goals and no usable artifact. Do not commission a personalised question. Write a coverage note with up to three one-line questions or one seed suggestion; at most once per 7 days. |
-
-Never invent a persona, a goal, or an application context. If the commission would be generic, it is not
-eligible.
-
-## Stage A — discovery and commissioning
-
-### 1. Read
-
-Read the live goals, the 2–4 actual artifacts, the prior-question ledger, recent published items, and
-unread seeds. Record what was actually opened in the audit file.
-
-### 2. Four lenses
-
-| Lens | Starting point | What makes it land |
-|---|---|---|
-| **Strategy** | A live goal, bottleneck, or assumption | A materially different way to reach it |
-| **Inspiration / teardown** | A real external publication, product, creator, or community | A specific technique or design worth adapting |
-| **Cross-domain transfer** | A mechanism outside the immediate field | The analogy explained, and where it breaks |
-| **Artifact / decision** | A specific document, surface, workflow, or pending choice | Better evidence or a better approach for work already underway |
-
-Generate 4–6 candidates spanning at least three lenses. Diversity is pressure, not a quota: a weak
-cross-domain analogy does not win because the lens is due.
-
-Each candidate records:
-
-- the lead;
-- the lens;
-- the artifact, goal, audience, or decision it touches;
-- the belief or decision it could change;
-- the evidence that would move it, and in which direction;
-- the finding that would surprise the user;
-- the likely external evidence;
-- the new mechanism versus prior questions and items;
-- what finding would kill it.
-
-Reject generic topical questions, obvious advice dressed as research, recycled mechanisms, unsupported
-predictions, and anything whose "application" is mentioning the product in the last paragraph.
-
-### 3. Eligibility screen (before scoring)
-
-These are pass/fail. A high score cannot rescue a failure. Record the answers in the audit file.
-
-| # | Test | Passes only if |
-|---|---|---|
-| **E1** | Named belief or decision | It names one specific current belief ("I assume X because Y") or pending decision, in one sentence, that a finding could confirm or overturn. A topic name or "it could be useful" does not pass. |
-| **E2** | Move condition | It states the evidence that would move that belief or decision, and the direction: "if the evidence shows W, the move is V instead of the current course." If no concrete finding could change what the user believes or does, it is ineligible. |
-| **E3** | Disconfirmation is possible | It names at least one plausible, checkable finding that would contradict the current belief or the premise. If every plausible finding merely confirms what the user already thinks, it is ineligible. |
-| **E4** | Not already covered | Against the question ledger, prior publications, and this run's seeds: the same mechanism *and* application are not already covered, and the difference from the closest prior item is stated. A re-worded answered question is ineligible. |
-
-Drop a candidate that fails any test, before scoring, and list the failed test in the audit file.
-
-> **Unvalidated label.** This four-field form changed the commission artifact in the source evidence
-> (6/6 vs 2/5 present, no measured coverage cost), but it did **not** establish a quality improvement for
-> the resulting question or answer. The form is a contract, not a proven improvement.
-
-### 4. Score and select
-
-Score only candidates that passed E1–E4. Use 1–5 per criterion:
-
-| # | Criterion | Weight | 5 means |
-|---|---|---|---|
-| 1 | User usefulness | 30% | Could change a strategy, creative direction, decision, or reading of a live opportunity |
-| 2 | Discovery value | 25% | A substantive new mechanism, example, or counterintuitive insight |
-| 3 | Evidence availability | 20% | Credible external evidence exists and can be independently investigated |
-| 4 | Concrete application | 15% | A specific goal, audience, surface, or decision makes the connection explicit |
-| 5 | Portfolio variety | 10% | Meaningfully different lens/mechanism/source versus the last ~14 items |
-
-Gate: eligible on E1–E4, weighted ≥80%, usefulness ≥4, discovery ≥4, evidence availability ≥3. A
-no-question day is a successful run. Never lower the gate or the eligibility screen to fill the slot.
-
-Diversity check: review the last ~14 published items for lens, subject, application, mechanism, and source
-domain. If one lens exceeds half, or cross-domain has been absent for seven publications, widen the scan
-rather than publish a weak candidate. Log any exception.
-
-### 5. Write the commission and the audit
-
-`commission.json` is the only thing Stage B sees:
-
-```json
-{
-  "question": "<what can be learned about X, and under what conditions does it work>",
-  "lens": "strategy | inspiration | cross-domain | artifact",
-  "application_context": "<a short factual description of the goal, audience, current approach, or artifact>",
-  "belief_or_decision": "<the one belief or decision this could change>",
-  "move_condition": "<the evidence that would move it, and the direction>",
-  "disconfirming_finding": "<the finding that would most surprise the user by weakening the premise>",
-  "closest_prior": "<the closest existing question or published item>",
-  "difference_from_prior": "<how this differs>",
-  "boundaries": "<what is out of scope>",
-  "deliverable": "<what a useful answer looks like>"
-}
-```
+- interests, creative pursuits, taste, recurring fascinations
+- current ambitions and what they already know deeply
+- **what they have already been shown** (this skill's history, Personal Strategist notes, recent research)
 
 Rules:
 
-- The commission must stand alone. If it needs the audit file, rewrite it.
-- It may describe the application context; that is not a leak. It may not contain the selector's preferred
-  answer, private maps, personal jargon, or a summary of the selector's reasoning.
-- Validate the form:
+- The profession is not the boundary of the person's intellectual world.
+- Recent activity is not the whole of their interests.
+- History is how you find *unexplored* territory, not just avoid duplicates.
+- Name the anchors explicitly before exploring: durable interests, not the most recent activity.
+- Never invent interests, and never put private names, paths, or identifiers into external queries.
+
+| Context | Behavior |
+|---|---|
+| Rich | Build a taste map, then deliberately leave it. |
+| Moderate | Reconstruct interests from chat, memory, files, research history. |
+| Sparse | Work from explicit signals; prefer things interesting on their own terms; abstain rather than invent a persona. |
+
+---
+
+## 2. Investigation types
+
+A repertoire, not a taxonomy. Choose by what you actually encounter; do not rotate mechanically.
+
+**A. Exceptional examples.** Real things unusually interesting, beautiful, well-made, or thoughtfully
+designed: sites, publications, interfaces, spaces, products, educational experiences. Explain what makes
+each distinctive.
+
+**B. Cross-domain inspiration.** How another discipline approaches a problem or craft: how filmmakers
+organize research, museums design discovery, architects run client conversations. Explain the mechanism
+with real examples. Do not force an application.
+
+**C. Unusual creations.** Things individuals or small groups built, published, designed, collected, or
+experimented with — not necessarily successful. Investigate origins and what they demonstrate.
+
+**D. Alternative approaches.** Fundamentally different ways of doing a familiar activity — structure,
+interface, process, distribution, creative method, organization of information. Compare real examples.
+
+**E. People worth discovering.** Someone whose body of work, philosophy, or practice might genuinely
+interest the user. Investigate the work itself; link to specific pieces. No generic biographies.
+
+**F. Emerging possibilities.** Things that recently became practical, affordable, or possible — in
+technology, infrastructure, creative tools, distribution, cultural behavior. Not just AI. Show what people
+are actually doing with them.
+
+**G. Creative combinations.** A real connection between ideas or practices from different fields, grounded
+in examples rather than speculation.
+
+**H. Fascinating explanations.** A genuinely interesting unanswered question — historical, scientific,
+behavioral, economic. A satisfying explanation, not a literature review. Do not let this become the
+default because papers are easy.
+
+---
+
+## 3. Stage A — Shared ambitions, different domains
+
+The unit of discovery is not a topic or an analogy. It is a **shared ambition pursued in a different
+domain**.
+
+### Ambitions
+
+From context, name **4–6 ambitions** — durable things this person is trying to do, phrased as verbs:
+grow a readership; build a community; teach a difficult subject; run an independent business; make a
+living from creative work; get a tool adopted; organize knowledge; persuade or explain. Infer them;
+never hardcode a list.
+
+### Transferable domains
+
+For each ambition, name two or three domains where people pursue the same ambition under different
+constraints — independent zines, local radio, craft guilds, open-source projects, theatre companies,
+small presses, membership organizations, cooking schools, niche newsletters on unrelated subjects,
+community archives. The domains are examples, not categories to fill.
+
+Then explore: 25–35 searches, 15–25 artifacts, looking for **actual people, projects, publications and
+stories** inside those domains.
+
+### The distance test
+
+- **Too close:** the same industry and the same tactics (another AI-newsletter growth case study).
+- **Too far:** the connection needs a conceptual mapping (how sheepdog training informs agent
+  orchestration). If you have to explain the analogy, it is wrong.
+- **Right:** the ambition is recognizable in one sentence, but the context, constraints and methods are
+  unfamiliar. A zine growing a loyal readership is the model: different ecosystem, same ambition,
+  immediately legible.
+- **Comparable circumstances.** The other domain should resemble the user's situation — an individual or tiny team, bootstrapped, building an audience or craft with limited time — not an industry standards body or a large organisation. Unfamiliar subject, familiar kind of challenge.
+
+Do not reward cleverness. Reward a real example from a different place that the user would not have
+found by researching their own field.
+
+### Candidates
+
+Each candidate must be a concrete thing you encountered:
+
+- the ambition it serves
+- the domain it comes from
+- what it is, with a link
+- what is distinctive or surprising about how they did it
+- why this user would find it worth knowing
+- the type (A–H) and format that fits
+
+If the "example" is a general practice rather than a named person/project, go find the named thing.
+
+### Select (at most one)
+
+Prefer **makers over institutions**: an independent creator, small publication, or bootstrapped product usually
+offers more transferable inspiration to one person than a large organisation pursuing a similar-sounding
+ambition. Ask whether this example might make the user want to make, try, or approach something
+differently — not merely understand how an organisation operates. This is a preference, not a ban.
+
+- Is the ambition genuinely one of this person's?
+- Is the domain different enough to be unfamiliar, but close enough that no analogy is needed?
+- Is the example specific, real, and inspectable?
+- Could they recognize their own circumstances and constraints in this person's experience, not just share a broad ambition?
+- Would they plausibly have found this by researching their own industry? If yes, it is too close.
+- Is it fresh against the last several dispatches?
+
+If nothing fits, abstain and record why.
+
+### Commission
+
+Write `commissions/<id>/commission.md` with:
+
+- **Type** (A–H) and **deliverable format** (collection, deep dive, comparative, cross-domain, visual,
+  explainer)
+- the ambition and the domain
+- the subject, in neutral terms
+- factual context and scope
+- the starting discoveries — links and what you saw
+- what further investigation should uncover
+- why it is interesting, in neutral terms (no private details)
+- what credibility looks like: artifacts to inspect, claims to verify, limitations
+
+No preferred conclusion. Stage B may reject the premise or replace the examples. Keep your private
+discovery note in `state/discovery/<id>.md`, outside the commission directory.
+
+Register with:
+
+```
+python3 scripts/curiosity.py new --question "<short subject>" --commission-file <path>   --discovery-file <path> --slug <kebab>
+```
+
+## 4. Stage B — Investigate independently
+
+You receive only the commission and `references/independent-research.md`. You do not receive the
+commissioner's private context, candidate rankings, or preferred conclusion.
+
+Claim atomically:
+
+```
+python3 scripts/curiosity.py claim --wait 2700 --json
+```
+
+Then:
+
+- **Inspect the artifacts.** Open the sites, the works, the products, the interviews. Read the actual
+  pieces, not only commentary.
+- **Extend beyond the commission.** Follow the names and links you find. The commissioner's starting
+  points are the beginning.
+- **Verify existence and description.** Every link resolves; every description matches the thing.
+- **Look for the distinctive quality.** What exactly makes this worth someone's attention? Be concrete.
+- **Find a comparison or counterexample** where it sharpens the point.
+- **Investigate the story, not just the present.** Where relevant: how it started; how people first
+  found it; what the creators tried and discarded; unconventional decisions; how the approach evolved;
+  specific artifacts that show the work.
+- **Allow the investigation to change.** Better examples, a different angle, or a rejected premise are
+  results.
+
+A deep dive needs a real investigation: at least 15 searches and 8 inspected sources or artifacts, generally more. Effort follows the question: 20–40 searches and 15–30 inspected sources/artifacts for a complex one;
+a curated collection may need more artifact inspection and fewer searches. Do not pad.
+
+---
+
+## 5. Deliverable formats
+
+Choose the format the material deserves. Do not force everything into an essay.
+
+**Default to exposure, not explanation.** Length limits are hard: single discovery **100–150 words**;
+curated collection **150–220 words total**; exceptional deep dive **300 words maximum**. 300 is a ceiling,
+not a target. The research record carries everything the dispatch leaves out.
+
+**Curated collection** — 3–6 exceptional examples. For each: what it is, what makes it distinctive, a
+direct link. Brief commentary per item; no need for a unifying essay.
+
+**Prefer a small collection when several examples expand exposure more than one deep dive.** Three to six examples, 150–220 words total. If one find is interesting but only weakly connected, build a themed collection around it — three to six examples that together make a strong, personally relevant point. Do not force this when a single deep dive is better.
+
+**Deep dive** — one creation, person, project, or phenomenon: origins, distinctive characteristics, why it
+is worth knowing.
+
+**Comparative exploration** — several genuinely different approaches, concrete examples, meaningful
+differences, no forced winner.
+
+**Cross-domain inspiration** — a practice from another discipline: how it works, real examples, what is
+transferable, without forcing an application.
+
+**Visual exploration** — only with genuine images or screenshots available through supported tools. Never
+invent image URLs or claim a capture you did not make. If unavailable, provide links and description.
+
+**Research explainer** — for a genuine question: the answer first, mechanism in plain language, one or two
+concrete examples, honest uncertainty.
+
+---
+
+## 6. Writing for inspiration
+
+- Lead with the thing itself: what it is and why it stopped you.
+- Specific over general. A named work beats a category.
+- Explain what makes it distinctive in plain language.
+- Direct links, early and useful.
+- Qualify unsupported claims in a clause; add a caveat at length only when it materially changes the interpretation. Do not routinely add a limitations paragraph.
+- 100–150 words for a single discovery; 150–220 total for a collection; 300 maximum only for an exceptional deep dive.
+- No project-status preamble, no consultant cadence, no manufactured urgency, no forced relevance to the
+  user's current work.
+- No "what this means for you" section unless it is genuinely illuminating.
+- The reader should want to click, look, and explore.
+
+---
+
+## 7. Verification
+
+- Every example exists and the link resolves.
+- The description matches the original work; no invented features or outcomes.
+- Historical and numerical claims trace to an opened source.
+- Attributions are correct.
+- Comparisons are fair; limitations are stated.
+- A success story is not a prediction for the user.
+- Do not exaggerate significance to make a discovery seem better.
+
+---
+
+## 8. Editorial gate and novelty
+
+Publish only if it is worth opening Orbit to read.
+
+- Is this genuinely interesting, not merely competent?
+- Would this be equally appropriate for almost anyone? If so, the personalization is insufficient.
+- Would the connection need a paragraph of analogy to explain? If so, it is too distant.
+- Does it expose the user to something unfamiliar?
+- Are the examples distinctive rather than the obvious ones?
+- Would the result feel fresh against the last ten Curiosity dispatches and recent strategist notes?
+- Did the investigation go far enough to find the good stuff?
+
+No numeric score. No daily target. Both stages may abstain.
+
+---
+
+## 9. Delivery and state
+
+Private Feed dispatch (scheduled) or conversation reply (manual). One at most. Deterministic slug;
+existence check before publishing; keep the research and answer locally first; `curiosity.py publish`
+records it. Failure leaves the record at researched for the deterministic finalizer.
+
+State lives in `~/.local/state/curiosity-loop/` (or `CURIOSITY_STATE`): commissions, discovery,
+research, answer, ledger, seen. Lifecycle unchanged: proposed → claimed → researched → published |
+rejected | failed.
+
+---
+
+## 10. Configuration and degradation
+
+See `config.example.yaml`. Budgets are defaults; record substantial deviations.
+
+| Missing | Behavior |
+|---|---|
+| Maps | Reconstruct taste from other evidence; roam more, personalize less. |
+| Orbit CLI | Conversation reply or local outbox. |
+| Web access | Only if local material is genuinely interesting; otherwise abstain. |
+| State unwritable | Run read-only, deliver, report. |
+| No context | Sparse mode: choose things interesting on their own terms; abstain rather than invent. |
+
+---
+
+## 11. Run checklist
+
+**Stage A**
+1. Taste map and history (what they have already seen).
+2. Name 3–5 interest anchors; explore outward; 25–35 searches; 15–25 artifacts.
+3. 8–12 concrete candidates with links, formats, and a stated personal connection.
+4. Novelty + editorial screen; select one or abstain.
+5. Neutral commission; register.
+
+**Stage B**
+1. Claim.
+2. Inspect artifacts; extend; verify.
+3. Save research and verdict before writing.
+4. Choose format; write 100–150 / 150–220 / ≤300 words as appropriate.
+5. Publish idempotently, or reject.
+
+**Success is exposure — or the judgment to stay quiet.**
+
+---
+
+## 12. Orbit integration
+
+This is the Orbit distribution of the validated upstream package (`curiosity-loop` 0.6.1, MIT).
+Everything above is the upstream behaviour, unchanged. This section adds only what Orbit owns —
+destination, scheduling, packaging.
+
+**Workflow identity.** `wfdef_curiosity-loop` (legacy alias `orbit.workflow.curiosity-loop`). Package
+version `2.0.0`. `workflow.json` beside this file carries the default schedule, destination, state
+directory and deterministic components.
+
+**Scheduling belongs to the installer.** This skill never writes a scheduler entry and never assumes a
+cadence. The two stages are a context boundary, not two cron jobs: whichever way the run is triggered,
+Stage B must receive only the commission and `references/independent-research.md` (§4).
+
+On a runtime that cannot open a fresh session for Stage B, do not pretend the boundary held. Run Stage
+A, register the commission, leave it `proposed`, and record why Stage B did not run. An unclaimed
+commission is an abstention, not a failure; the next run or the operator can claim it.
+
+**Destination: Feed.** At most one private Feed dispatch, and only from Stage B. Stage A never delivers
+anything.
 
 ```bash
-python3 scripts/validate_commission.py --commission run/stage-a/commission.json
+orbit dispatch publish discovery.md --title "<title>" --summary "<one-line description>" --tag curiosity
 ```
 
-Exit `0` = form complete, `1` = form incomplete. This checks **form only**. It is not a quality score.
+Read the published item back before reporting success; a read-back failure means the dispatch is
+unpublished, so record it and say so. If the CLI or API is unavailable, use a local outbox and mark it
+undelivered. Never publish a public post, and never route a discovery to Inbox, Work or email — a
+discovery needs no decision.
 
-Write `run/stage-a/audit.md` (never shown to Stage B):
+**Output fields.** `title` (the thing itself, not a theme), `summary` (the one-line hook),
+`body` (100–150 words single discovery / 150–220 collection / ≤300 exceptional deep dive, per §5),
+`links` (direct, resolving links to the artefacts), `skill: curiosity-loop`, `worth_knowing: true`,
+`idempotency_key: workflow:curiosity-loop:<slug>`. Never emit `action_required` or an approval prompt.
 
-```markdown
-# Discovery audit — <title>
-## Why this candidate
-## Sources actually opened (paths) and what they showed
-## Eligibility screen
-| # | Candidate | E1 belief/decision | E2 move condition | E3 disconfirming finding | E4 closest prior coverage | Eligible? |
-## Candidates considered (eligible only)
-| # | Candidate | Lens | Useful | Disc | Evid | App | Var | Total |
-## Candidates dropped as ineligible (test failed, one line each)
-## Scores for the winner
-## Diversity review (last ~14 items)
-## Seeds consumed
-## What would make this the wrong thing to pursue
-```
+**Abstention is success.** Either stage may refuse (§8). Zero dispatches is a complete run; the state
+ledger and the commission record are the proof that the run happened.
 
-Register the commission in the question ledger with a stable id and slug. At most one commission per day.
+**State and upgrade.** State in §9 is user-owned (`$CURIOSITY_STATE`, installed default
+`.orbit/workflows/curiosity-loop`): keep the ledger, `seen`, research and commissions across upgrades,
+and never overwrite a user's config. Report the installed version and content hash through the
+runtime's verification path; never report a version the package does not declare.
 
-## Stage B — independent research
-
-### 1. Claim
-
-Claim today's commission, or wait a bounded time for a late Stage A. If there is no qualifying commission,
-write `run/stage-b/00-none.md` and stop. That is a successful quiet run.
-
-### 2. Read only the allowed inputs
-
-- the `commission.json` path returned by the claim;
-- `references/stage-b-research.md` and `references/editorial-gate.md`;
-- live external sources.
-
-Do not open the audit file, the user's goals, the Work/Feed history, prior runs, or the selector's notes.
-If a tool surfaces them, ignore the content.
-
-### 3. Research
-
-Work like a journalist with a deadline and a sceptical editor:
-
-- **Plan first.** Write 4–7 lines: sub-questions, what settles each, where it lives, what would falsify the
-  emerging answer.
-- **Search widely, read primary.** Prefer the paper, filing, pricing page, repository, changelog, dataset, or
-  documentation over commentary. Secondary sources orient; they do not settle.
-- **Verify the example, not just the claim.** Confirm the artifact exists, what it actually does, and what
-  its outcome evidence really shows. Separate causal evidence, observed implementation, self-reported
-  results, and inference.
-- **Seek contradiction.** Look for evidence against the emerging answer and for competing explanations.
-- **Test the transfer.** Name the mechanism, and name where the analogy breaks in this context.
-- **Go one level deeper than page one.** The value is in what a summary would miss.
-- **Never fabricate.** No invented sources, numbers, quotes, or studies. A missing source is data.
-
-Depth target: 8–20 substantive sources, or a focused teardown supported by a few strong primary artifacts
-plus independent checks. The exception must be explicit in the research file. A three-result summary is not
-research.
-
-### 4. Write the research record
-
-```markdown
-# Research — <question>
-**Commission:** <id> · **Completed:** <date>
-## Question
-## Direct answer            (3–8 sentences, confidence stated)
-## Significant findings    (6–12: claim, evidence, source)
-## Evidence                (URL + what it establishes; primary flagged)
-## Example teardown        (what the real artifact actually does; verified vs claimed)
-## Counter-evidence and competing explanations
-## Limits of the transfer  (what would not carry over)
-## Limitations and unresolved uncertainties
-## Sources                 (numbered, full URLs)
-## Confidence              (low/medium/high, one line each)
-```
-
-It must stand alone for a reader who never sees the commission.
-
-### 5. Editorial gate
-
-Run the gate in a separate context that may see the commission, the research record, the Stage A audit, and
-the user's focus. It judges relevance and credibility; it is allowed the context the researcher was denied.
-Score 5 criteria (usefulness 30, evidence 25, novelty 20, application 15, clarity 10). Publish only at
-weighted ≥80%, usefulness ≥4, evidence ≥4, no unresolved major factual issue, and not substantially
-duplicative. A decision not to publish is a successful run.
-
-Write `editorial.md` with the scores, the justification, and `Decision: PUBLISH | REJECT`. On PUBLISH,
-write the article:
-
-```markdown
-# <claim-shaped title>
-<abstract: 2–3 sentences, the finding and why it matters>
-<body: the argument, examples, mechanism, limits, and implications, with inline sources>
-## Sources
-1. <full URL> — what it establishes
-```
-
-### 6. Finalize — mandatory
-
-Whatever the verdict, finalize in the same run:
-
-- PUBLISH: create one Feed item with a stable idempotency key derived from the commission slug; read it back
-  and verify id, title, and published status. If read-back fails, the run has failed; report it, do not
-  claim success.
-- REJECT: record the verdict and close the question. No Feed item.
-
-The finalize step is the only path to a terminal state. It is idempotent: if a previous attempt half-
-succeeded, it detects the live item and closes the local record instead of duplicating it. Do not hand-roll
-a publish around it.
-
-**Backstop:** an optional deterministic sweep may publish a PUBLISH verdict whose run died before finalize.
-It is a safety net, not a licence; always attempt finalize first.
-
-## Output contract
-
-- One Feed item per published question, or nothing.
-- Title is a finding or a question worth reading, not a topic label.
-- Abstract is 2–3 sentences; body carries the evidence, mechanism, examples, limits, and implications.
-- Sources are numbered with full URLs. Every factual claim that matters is traceable to a source.
-- No selector reasoning, audit metadata, scores, or process notes in the published item.
-
-## Abstention contract
-
-| Situation | Output |
-|---|---|
-| No candidate passes E1–E4 or the gate | `stage-a/none.md`; no commission; successful run |
-| No qualifying commission for Stage B | `stage-b/00-none.md`; successful quiet run |
-| Research collapses the premise | `research.md` records why; editorial REJECT; no item |
-| Editorial REJECT | `editorial.md` with scores and reason; no item |
-| Isolation unavailable | Do not run Stage B; report the operational failure. Do not fake independence. |
-| Publish/read-back failure | Operational failure; report loudly; do not claim published |
-
-A no-question day is not a failure. Never manufacture a question to fill a schedule.
-
-## Duplicate prevention
-
-Before selecting a commission:
-
-1. **Question ledger** — prior ids, slugs, question text, mechanism, application, status.
-2. **Published items** — check by slug and by mechanism + application, not just title.
-3. **Seeds** — consumed idempotently; a seed already used is not a new lead.
-4. **Closest prior** — the commission states the closest prior question or item and how it differs.
-
-A re-worded answered question is not eligible. A related question is eligible only when the mechanism or
-application is materially different and the difference is stated.
-
-## Feedback and learning
-
-Read whatever the destination exposes after publication: reactions, dispositions, replies, and the editorial
-verdict history.
-
-- **Acted on / useful** — the item landed; do not re-commission the same mechanism and application unless
-  the situation materially changed.
-- **Rejected by the editor** — the reason is a signal about relevance or evidence, not a rule from one case.
-  If the same reason recurs across independent commissions, record a small dated lesson for Stage A.
-- **No signal** — unknown, never positive. Do not treat silence as validation.
-- **Seeds** — mark consumed; a seed already used is not a new lead.
-
-A single reaction is an anecdote. Do not overfit the next commission to one disposition, and never ask the
-user to justify a decision.
-
-## Failure handling
-
-- **Stage A tool failure** → retry twice, then write `stage-a/none.md` with the failure; do not commission a
-  half-formed question.
-- **Stage B research failure** → retry the failed step at most twice, then write an honest `Confidence: low`
-  section naming the gap, or mark the question `failed` with a reason. Never leave it `researching` forever.
-- **Editorial gate unavailable** → do not publish. Record the run as failed; the optional sweep may pick up
-  a verdict only if a verdict was actually written.
-- **Finalize failure** → report it; do not swallow it as a quiet success.
-- **Destination read-back failure** → treat the item as unpublished; record the failure.
-
-## Versioning and installation
-
-- Package version: `1.0.0`. Workflow id: `wfdef_curiosity-loop` (legacy alias `orbit.workflow.curiosity-loop`).
-- `workflow.json` carries the stable id, version, three schedules, destination, and deterministic component.
-- Installation, schedule idempotency, and distribution belong to the packaging workflow. This skill never
-  writes a scheduler entry itself.
-- On upgrade: preserve the question ledger, commissions, research, and editorial records; migrate state by
-  schema version; never duplicate a schedule or overwrite the user's focus.
-
-## Boundaries
-
-- Private Feed only. Never a public blog, outreach, email, or purchase.
-- No task, ticket, or inbox card.
-- No external write except the one Feed item through finalize.
-- Read only sources the user made available. Do not exfiltrate private material into a published item.
-
-## References
-
-- `references/context-discovery.md` — Stage A source ladder and tier rules.
-- `references/stage-a-commission.md` — the E1–E4 form contract and the unvalidated label.
-- `references/stage-b-research.md` — the independent research protocol.
-- `references/editorial-gate.md` — the five-criterion gate.
-- `references/examples.md` — representative commission, research record, and editorial verdict.
-- `scripts/validate_commission.py` — form-only validator.
-- `tests/test_validate_commission.py` — form regression suite.
+**Optional context stays optional.** The Intent Map, Work Map, vault, chat history and Orbit history are
+inputs in §1, never prerequisites. With none of them the skill runs in sparse mode: it prefers things
+interesting on their own terms, personalises less, and abstains rather than inventing a persona.

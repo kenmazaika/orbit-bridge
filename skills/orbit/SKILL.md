@@ -92,6 +92,21 @@ Rules for that check:
 - The connection is proven before this step. If the check would take more than two minutes,
   stop and leave the Inbox empty; never hold the connection confirmation for it.
 
+## Inbox outcomes
+
+An Inbox item is a decision, and there are exactly three outcomes. Say which one you are offering in
+the `--details` payload, and list only the actions that outcome supports:
+
+| Outcome | `details.action` | Actions | Use for |
+|---|---|---|---|
+| Mark as read | `read` | `--actions "Mark as read"` | worth knowing, nothing to do |
+| Read + move to Work | `work` | `--actions "Mark as read" --actions "Move to Work"` | needs judgment, a longer plan, or any external action |
+| Read + execute | `act` | `--actions "Mark as read" --actions "Move to Work" --actions "Execute"` | one small, safe, local, reversible step, already prepared |
+
+`act` also carries `"execution": {"mode": "execute", "steps": [...], "verification": "..."}`. Never offer
+Execute for publishing, sending, contacting anyone, spending money, or changing production; that is
+`work`. If nothing is worth the person's attention, send nothing — an empty Inbox is a correct result.
+
 ## Typical requests
 
 - "Send me an Orbit message saying hello" → `orbit inbox send --text "Hello."`

@@ -1,8 +1,8 @@
 {
   "schema_version": 2,
   "skill_name": "papercut-finder",
-  "version": "1.0.0",
-  "description": "Weekly evidence of recurring, fixable friction in agent sessions, with graceful degradation on insufficient history.",
+  "version": "1.1.0",
+  "description": "Make working with your agent a little better every week by finding recurring friction and preparing one focused fix.",
   "runtimes": [
     "hermes",
     "openclaw"
@@ -62,5 +62,15 @@
     ],
     "state_dir": ".orbit/workflows/papercut-finder"
   },
-  "docs": "SKILL.md"
+  "docs": "SKILL.md",
+  "delivery_contract": "SKILL.md#the-card",
+  "inbox_outcomes": [
+    "read",
+    "work",
+    "act"
+  ],
+  "provenance": {
+    "upstream": null,
+    "note": "No upstream implementation exists; this package is Orbit's own and is the only version."
+  }
 }

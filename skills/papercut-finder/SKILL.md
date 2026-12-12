@@ -1,7 +1,7 @@
 ---
 name: papercut-finder
 description: Weekly scan for recurring, fixable agent friction.
-version: 1.0.0
+version: 1.1.0
 author: Orbit
 license: MIT
 metadata:
@@ -9,7 +9,7 @@ metadata:
     tags: [workflow, proactive, papercuts, reliability, inbox]
     workflow_id: wfdef_papercut-finder
   orbit:
-    version: 1.0.0
+    version: 1.1.0
     workflow: explore
     label: Papercut Finder
     result: other
@@ -43,7 +43,7 @@ gracefully when there is not enough history to claim recurrence.
 | Key | Default | Meaning |
 |---|---|---|
 | Destination | `inbox` | One weekly decision card, or no card. |
-| Schedule | Mondays, 08:30 user-local | Weekly, after the week's sessions are complete. |
+| Schedule | Owned by `workflow.json` | The installer's default is weekly; this skill never sets or assumes a cadence. |
 | Volume | ≤1 card/week; zero valid | One card at most; a quiet week is a successful run. |
 | Window | 7 days by default; 7–14 allowed | Longer windows need more coverage, not just more events. |
 | Coverage gate | complete · ≥5 sessions · ≥7 days | Below this, no fix card. |
@@ -207,6 +207,33 @@ bundle them to make the report look bigger.
 If at least one confirmed, recurring, fixable item exists and coverage is adequate, send one Inbox card.
 Otherwise write `report.md` and send nothing.
 
+### Delivery contract (Orbit adapter)
+
+Send at most one card, and give the Inbox enough to distinguish its three outcomes:
+
+| Outcome | When | Card declares |
+|---|---|---|
+| **Mark as read** (`read`) | The week's finding is worth knowing but no fix is established or proposed. | No `next_steps`; `action: "read"` |
+| **Read + move to Work** (`work`) | A confirmed recurring cause with a bounded fix that touches config, tooling or workflows. This is the default. | `action: "work"`, `next_steps`, `effort`, `artifact` |
+| **Read + execute** (`act`) | One small, local, reversible repair that is already prepared and verified, such as restoring a path the workflow itself references. Never for anything touching a third party, money, credentials or production. | `action: "act"`, `execution.mode: "execute"`, `execution.steps`, `execution.verification` |
+
+```bash
+orbit inbox send \
+  --type decision \
+  --title "Weekly papercuts — <n> confirmed, <m> suspected" \
+  --summary "<one sentence: the recurring friction, with session counts>" \
+  --text "<what recurs, the evidence, the bounded fix, what you decide>" \
+  --actions "Mark as read" --actions "Move to Work" \
+  --id "pc-<iso-week>-<report-fingerprint>" \
+  --source papercut-finder \
+  --details '{"action":"work","why":"...","effort":{"agent":"...","human":"...","ongoing":"..."},"next_steps":["..."],"artifact":"/abs/path","coverage":{"sessions":0,"days":7,"sources":"complete"}}'
+```
+
+Pass `--actions "Execute"` and an `execution` object only for an `act` card; pass only "Mark as read"
+for a `read` card. Then read the card back and confirm it exists, pending, with the actions and details
+intact. If the send fails or the CLI is absent, write the card locally and report it — never announce a
+delivery that did not happen, and never bypass approval.
+
 ### 8. After approval
 
 The card is a request for a decision, not authorization to change anything. If the user approves:
@@ -316,7 +343,7 @@ A single reaction is an anecdote. Do not turn it into a rule without evidence.
 
 ## Versioning and installation
 
-- Package version: `1.0.0`. Workflow id: `wfdef_papercut-finder` (legacy alias `orbit.workflow.papercut-finder`).
+- Package version: `1.1.0`. Workflow id: `wfdef_papercut-finder` (legacy alias `orbit.workflow.papercut-finder`).
 - `workflow.json` carries the stable id, version, schedule, destination, and deterministic component.
 - Installation, schedule idempotency, and distribution belong to the packaging workflow. This skill never
   writes a scheduler entry itself.

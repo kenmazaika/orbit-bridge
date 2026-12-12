@@ -1,0 +1,66 @@
+# Personal Strategist v2.2 — configuration
+# Copy to ~/.config/personal-strategist/config.yaml (or PERSONAL_STRATEGIST_CONFIG).
+# Every field is optional; absent means "discover it".
+
+user:
+  display_name: ""
+
+context:
+  intent_map: ""
+  work_map: ""
+  vault: ""
+  extra_sources: []
+  recent_days: 14
+  max_context_files: 25
+
+# --- Goals and breadth -----------------------------------------------------
+strategy:
+  min_domains: 4
+  max_domains: 6
+  # Defaults, not caps. Record any substantial deviation.
+  prefer_neglected_goal: true
+  theme_concentration_lookback: 5
+
+# --- Research --------------------------------------------------------------
+research:
+  # Broad sweep first, then deep pursuit of 1-2 leads.
+  broad_queries_min: 10
+  broad_queries_max: 20
+  deep_queries_min: 10
+  deep_queries_max: 25
+  total_queries_max: 45
+  sources_min: 15
+  sources_max: 30
+  leads_min: 3
+  leads_max: 6
+  deep_leads: 2
+  # Share of the remaining budget a single exceptional lead may consume.
+  deep_budget_share: 0.7
+  follow_up_rounds: 3
+  time_budget_minutes: 60
+  model_hint: ""
+  allow_parallel: true
+
+# --- Output ----------------------------------------------------------------
+output:
+  target_words: 200
+  max_words: 300
+  allow_abstain: true
+  link_sources: true
+  reading_test: true
+
+# --- Delivery --------------------------------------------------------------
+delivery:
+  mode: auto          # auto | chat | orbit | file
+  orbit:
+    base_url: ""
+    workspace: ""
+    dispatch_private: true
+  outbox_subdir: outbox
+
+state:
+  dir: ""
+  keep_runs: 90
+
+privacy:
+  redact_for_search: true

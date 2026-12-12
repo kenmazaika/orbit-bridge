@@ -1,0 +1,52 @@
+# Curiosity Loop v0.2 — configuration
+# Copy to ~/.config/curiosity-loop/config.yaml (or CURIOSITY_CONFIG).
+
+user:
+  display_name: ""
+
+context:
+  intent_map: ""
+  work_map: ""
+  vault: ""
+  extra_sources: []
+  recent_days: 30
+  max_context_files: 20
+
+stage_a:
+  directions_min: 5
+  directions_max: 8
+  queries_min: 25
+  queries_max: 40
+  artifacts_min: 15
+  artifacts_max: 25
+  candidates_min: 8
+  candidates_max: 12
+  time_budget_minutes: 45
+
+stage_b:
+  queries_min: 20
+  queries_max: 40
+  sources_min: 15
+  sources_max: 30
+  follow_up_rounds: 3
+  time_budget_minutes: 60
+
+output:
+  target_words: 120
+  max_words: 300
+  allow_abstain: true
+
+delivery:
+  mode: auto          # auto | chat | orbit | file
+  orbit:
+    base_url: ""
+    workspace: ""
+    dispatch_private: true
+  outbox_subdir: outbox
+
+state:
+  dir: ""
+  keep_runs: 90
+
+privacy:
+  redact_for_search: true
