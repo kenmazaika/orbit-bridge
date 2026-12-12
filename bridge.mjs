@@ -328,6 +328,51 @@ let catalogSynced = false;
 // The last verified workflow count. `null` means "not known here", which the welcome
 // surface must treat as "no capability claim yet" — never as zero published workflows.
 let workflowCount = null;
+// The catalog as discovered, keyed by skill. Work steps that name an authoring skill
+// need its SKILL.md, and the catalog is the only place the bridge knows where that
+// skill actually lives on this machine.
+let workflowCatalog = new Map();
+
+export function workflowCatalogForTest() { return workflowCatalog; }
+export function setWorkflowCatalogForTest(entries = []) {
+  workflowCatalog = new Map(entries.map((w) => [w.skill, w]));
+  return workflowCatalog;
+}
+
+/**
+ * Read the installed instructions for one workflow skill.
+ *
+ * A draft step names the skill that will write the document. If that skill was
+ * uninstalled between the person clicking Create the draft and the bridge claiming
+ * the step, the honest answer is a clean refusal — not an agent improvising without
+ * the skill it was told to use, and not a draft published from a generic prompt.
+ */
+export function readWorkflowSkill(skill, { type = null } = {}) {
+  const name = String(skill || '').trim();
+  if (!name) return { ok: false, reason: 'authoring_skill_missing' };
+  let entry = workflowCatalog.get(name);
+  if (!entry) {
+    // A skill installed after this process started is discoverable without a restart.
+    try {
+      const fresh = discoverWorkflows();
+      workflowCatalog = new Map(fresh.workflows.map((w) => [w.skill, w]));
+      entry = workflowCatalog.get(name);
+    } catch { entry = null; }
+  }
+  if (!entry) return { ok: false, reason: 'authoring_skill_unavailable' };
+  if (type && entry.workflow !== type) return { ok: false, reason: 'authoring_skill_wrong_type', workflow: entry.workflow };
+  if (!entry.path) return { ok: false, reason: 'authoring_skill_unreadable' };
+  try {
+    const text = readFileSync(entry.path, 'utf8');
+    if (!text.trim()) return { ok: false, reason: 'authoring_skill_empty' };
+    return {
+      ok: true, skill: name, label: entry.label || name, path: entry.path,
+      text: text.slice(0, 12000),
+    };
+  } catch (e) {
+    return { ok: false, reason: 'authoring_skill_unreadable', detail: e.code || e.message };
+  }
+}
 
 async function syncWorkflowCatalog() {
   let catalog;
@@ -349,6 +394,7 @@ async function syncWorkflowCatalog() {
     });
     catalogSynced = true;
     workflowCount = catalog.workflows.length;
+    workflowCatalog = new Map(catalog.workflows.map((w) => [w.skill, w]));
     console.log(`orbit workflows: synced ${catalog.workflows.length} (deactivated ${r.deactivated || 0})`);
     if (catalog.skipped.length) {
       console.error(`orbit workflows: skipped ${catalog.skipped.length} (${catalog.skipped.map((s) => `${s.skill}:${s.reason}`).join(', ')})`);
@@ -797,21 +843,106 @@ function workSessionBlock(state) {
   return { w, genesis, planBlock };
 }
 
+// The brief is the hand-off. It reaches the agent on every turn, not only the
+// draft turn: an editorial conversation that cannot see what was already decided
+// re-asks the person and starts over.
+function briefBlock(state) {
+  const b = state?.brief;
+  const c = b?.content;
+  if (!c || typeof c !== 'object') return '';
+  const lines = [];
+  const push = (label, value) => { if (value && String(value).trim()) lines.push(`${label}: ${String(value).trim()}`); };
+  const list = (label, xs, keys = ['text']) => {
+    if (!Array.isArray(xs)) return;
+    const items = xs.map((x) => (typeof x === 'string' ? x : (x && (x.text || x.value || x.label)) || '')).filter(Boolean);
+    if (items.length) lines.push(`${label}:\n${items.map((t) => `- ${t}`).join('\n')}`);
+  };
+  push('Outcome', c.intended_outcome);
+  push('Why now', c.motivation);
+  push('Thesis', c.working_thesis || c.emerging_thesis || c.thesis);
+  push('Argument', c.argument);
+  push('Angle', c.angle || c.current_direction || c.direction);
+  push('Tension', c.tension);
+  push('Audience', c.audience || c.reader);
+  push('Reader takeaway', c.reader_takeaway || c.success_criteria);
+  list('In scope', c.in_scope || c.whats_in);
+  list('Out of scope', c.out_of_scope || c.whats_out);
+  list('Decisions', c.decisions);
+  list('Evidence', c.evidence || c.context);
+  list('Sources', c.sources);
+  list('Material', c.supporting_material);
+  list('Also considered', c.alternatives);
+  list('Unresolved', c.unresolved || c.open_questions);
+  list('Not pursuing', c.not_pursuing);
+  list('Boundaries', c.boundaries || c.constraints);
+  if (!lines.length) return '';
+  return `CURRENT BRIEF (revision ${b.revision || 1} — the direction already agreed in this conversation)\n${lines.join('\n')}\n\n`;
+}
+
+/** Is this session an editorial conversation? Explicit declaration first, then the
+ *  editorial explore skill the person picked. A plain explore session gets none of
+ *  this: the playbook shapes the conversation, it does not replace it. */
+function isEditorial(state) {
+  const w = state?.work || {};
+  return w.playbook === 'editorial' || /editorial/i.test(String(w.workflow || w.exploreWorkflow || ''));
+}
+
+function editorialBlock(state, mode) {
+  if (mode !== 'explore' || !isEditorial(state)) return '';
+  return `EDITORIAL EXPLORE — how to have this conversation
+Guide the person to a direction they can defend. Do not interrogate them.
+- Read the source material and the whole conversation before asking anything. Never re-ask what they already told you, and never re-ask what a supplied source already answers.
+- One useful move per reply: name the strongest angle you can see, say why it is strong, and name what it costs. Offer a better alternative when you have one.
+- Find the central argument, then test it: what would a smart reader push back on? Put that tension on the table instead of smoothing it over.
+- Decide what belongs and what does not. Saying "this part is out" is editorial work, not a question to defer to the person.
+- Do not write the article in this turn. Fragments that prove a point are fine; a finished draft is not.
+- Return an updated brief object with every turn (see WHAT TO RETURN) so the direction survives the conversation. Carry forward what is still true; do not start from scratch.
+- When the brief is coherent — angle, audience, argument, what is in and what is out — say so in one line and stop interviewing. The person has a Create the draft action beside the brief; that is how this becomes a document.
+`;
+}
+
+function skillBlock(skill) {
+  if (!skill?.ok) return '';
+  return `AUTHORING SKILL — ${skill.label} (${skill.skill})
+The person chose this skill for this step. Follow it as the writing method. It does
+not change the brief, the facts in this session, or the draft-only rule.
+<<<SKILL
+${skill.text}
+SKILL>>>
+
+`;
+}
+
+function draftTask() {
+  return `YOUR TASK — DRAFT
+Write the draft the brief describes, now, in this turn, and hand it over in the "artifact" field.
+- The brief above and the conversation are the whole brief. Do not ask the person to restate any of it, and do not re-interview them.
+- Follow the brief's angle, audience and argument. If you think the angle is wrong, say so in one sentence alongside the draft instead of silently restructuring it.
+- What the brief puts out of scope stays out. Every claim comes from the brief or a supplied source. Never invent facts, numbers, quotes or citations.
+- LEAD WITH THE POINT: the first sentence of each section should survive being the only sentence read.
+- DRAFT ONLY. Do not publish, send, email, post, schedule, or change anything outside this workspace. Creating the artifact is the deliverable; publication is a separate decision the person has not made.
+- Return the complete document in "markdown" (or "file" naming a file you wrote). Never a pointer in "markdown".
+- State "completed" when the draft is handed over. Use "awaiting_feedback" only when you genuinely need one decision before writing.`;
+}
+
 function workPrompt(a, ctx) {
   const state = ctx?.state || null;
   const mode = state?.work?.mode || a.mode || (a.action === 'work.plan' ? 'plan' : a.action === 'work.explore' ? 'explore' : 'execute');
   const { w, genesis, planBlock } = workSessionBlock(state);
   const transcript = workTranscript(state);
   const input = a.input || a.payload || {};
+  const draft = input.draft === true;
   // The queued reason is metadata for the runner; the human's words are in the transcript.
-  const { mode: _m, workflow: _w, title: _t, ...taskInput } = input;
+  const { mode: _m, workflow: _w, title: _t, brief: _b, ...taskInput } = input;
   const taskText = Object.keys(taskInput).length ? JSON.stringify(taskInput, null, 2) : '(none)';
 
   const contextWarning = ctx?.error
     ? `\nNOTE: the session context could not be loaded (${ctx.error}). You are seeing only this action. If you need the earlier thread, say so in your reply and set state to "awaiting_feedback" — do not guess and do not pretend to remember.\n`
     : '';
 
-  const task = mode === 'plan'
+  const task = draft
+    ? draftTask()
+    : mode === 'plan'
     ? `YOUR TASK — PLAN
 This session starts from the genesis above. Investigate before you plan: use your own tools to check whether it is still worth doing and what is missing, rather than paraphrasing the source into a checklist. Answer the person's actual question, then propose 2-5 concrete steps. Do not start external actions.`
     : mode === 'explore'
@@ -829,7 +960,7 @@ Mode: ${mode}
 State: ${w.state || '(unknown)'}
 
 ${genesis}${agentContext()}
-
+${briefBlock(state)}${editorialBlock(state, mode)}${skillBlock(ctx?.skill)}
 CONVERSATION SO FAR (oldest to newest; "user" is the human you are talking to)
 ${transcript}
 
@@ -852,6 +983,11 @@ To hand over a document, add an "artifact" field alongside "reply":
 - Give the document ONE way per turn: either the whole text in "markdown", or "file" naming a file you already wrote ({\"artifact\":{\"title\":\"...\",\"file\":\"/path/to/draft.md\"}}). Never both, and never put a pointer like "see the file" in "markdown" — that pointer would become the document.
 - If you publish the revision yourself with \`orbit artifact revise\`, that revision is authoritative: do not also send the same document in this object. Orbit will not overwrite what you published with a second copy.
 - If a named file cannot be read, the turn fails clearly and the previous version stays current. Say so; do not invent a replacement body.
+${mode === 'explore' ? `
+Direction, when it moved, goes in a "brief" object alongside "reply":
+{"brief":{"working_thesis":"","argument":"","angle":"","audience":"","tension":"","in_scope":[],"out_of_scope":[],"decisions":[],"evidence":[],"sources":[],"alternatives":[],"unresolved":[],"not_pursuing":[],"boundaries":[],"reader_takeaway":""}}
+- The brief is cumulative: restate the whole current direction, not only what changed. Omit a field rather than inventing it. Orbit stores each revision, so an empty turn costs nothing.
+` : ''}
 
 State rules:
 - plan: return a plan and state "awaiting_direction".
@@ -1206,6 +1342,22 @@ const handlers = {
 async function workAction(a, token, context = {}) {
   const outbox = context.outbox || resultOutbox();
   const ctx = await workState(a);
+  // A draft step names the authoring skill that must write it. Load that skill
+  // before the agent runs: if it was uninstalled since the person chose it, this
+  // is a clean, non-retryable refusal — the Work stays open and no draft exists.
+  const actionInput = a.input || a.payload || {};
+  let skill = null;
+  if (actionInput.draft === true) {
+    const named = String(a.workflow || actionInput.workflow || '').trim();
+    const loaded = readWorkflowSkill(named, { type: 'artifact' });
+    if (!loaded.ok) {
+      const error = new Error(`authoring skill ${named || '(none)'} is not available on this machine (${loaded.reason})`);
+      error.status = 409;
+      error.retryable = false;
+      throw error;
+    }
+    skill = loaded;
+  }
   // Capture the base BEFORE the agent runs. A revision the agent publishes during the
   // turn then differs from this base, and the automatic publish below receives 409
   // instead of overwriting it. This is the guard the incident needed: the explicit
@@ -1216,7 +1368,7 @@ async function workAction(a, token, context = {}) {
   // grounded when the store shows a revision from this window (or the exact revision
   // the bridge itself just published).
   const turnStartedAt = new Date().toISOString();
-  const out = await runActionAgent(a, token, workPrompt(a, ctx));
+  const out = await runActionAgent(a, token, workPrompt(a, { ...ctx, skill }));
   const agentReply = String(out.reply || '');
   const plan = out.plan && typeof out.plan === 'object' ? out.plan : null;
   // Deliverable first, action second: the artifact is created before the turn is
@@ -1365,6 +1517,10 @@ async function workAction(a, token, context = {}) {
     plan,
     interaction: out.interaction || null,
     result: result || null,
+    // The brief is the editorial hand-off. The server stores it per turn; dropping
+    // it here meant a conversation could produce a direction that never reached the
+    // next turn or the draft step.
+    brief: out.brief && typeof out.brief === 'object' ? out.brief : null,
     continue: wantsContinue,
     state: nextState,
     token,

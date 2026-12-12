@@ -56,6 +56,18 @@ test('installed skill with orbit metadata is discovered; a missing root is repor
   assert.equal(catalog.roots.find((r) => r.path === root).ok, true);
 });
 
+test('the bridge ships the editorial explore skill as an explore workflow', () => {
+  // The editorial lifecycle needs one explore skill in the bundle, or a fresh
+  // install has a draft action and nothing to produce the brief it executes.
+  // It is portable: no private paths, no private voice guides.
+  const file = new URL('../skills/editorial-explore/SKILL.md', import.meta.url).pathname;
+  const text = readFileSync(file, 'utf8');
+  assert.match(text, /^name: "editorial-explore"$/m);
+  assert.match(text, /^\s+workflow: explore$/m);
+  assert.doesNotMatch(text, /kenmazaika|\/home\/matthew|notesfromtheloop|~\/\.openclaw/i);
+  assert.match(text, /create the draft/i, 'the skill knows the hand-off action exists');
+});
+
 test('the bridge retries a minute after a first run instead of waiting five', () => {
   const src = readFileSync(new URL('../bridge.mjs', import.meta.url), 'utf8');
   assert.match(src, /CATALOG_WARMUP_MS = 60 \* 1000/);

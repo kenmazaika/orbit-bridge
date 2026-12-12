@@ -300,7 +300,9 @@ status → evidence table, the DST rules and exactly what was verified (and what
 not) are in [docs/native-scheduling.md](docs/native-scheduling.md).
 
 `skills/` ships the three starter workflows — `research-brief`, `document-review`,
-`working-draft` — plus `orbit` itself, which teaches the CLI commands, and the four
+`working-draft` — plus the portable `editorial-explore` skill (an Explore workflow
+that takes a rough idea to a brief a writer can execute), `orbit` itself, which
+teaches the CLI commands, and the four
 proactive workflows the Orbit library offers:
 
 | Skill | Version | Default schedule | Destination |
