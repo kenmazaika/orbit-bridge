@@ -133,6 +133,24 @@ test('openclaw install is idempotent and reports the runtime next execution', as
   assert.equal(observed.adapterVersion, '2');
 });
 
+test('an install succeeds on a multi-channel runtime where delivery cannot be resolved', async () => {
+  // Observed on a real install with discord + telegram configured: `cron add`
+  // refused the job outright, so no workflow could be installed at all. Delivery is
+  // not the job's product — Orbit's finding arrives through the agent publishing to
+  // Orbit — so the schedule must be created regardless of chat delivery.
+  const sb = sandbox();
+  const adapter = ocAdapter(sb, { FAKE_OC_CHANNELS: 'discord,telegram' });
+
+  const created = await adapter.ensure(SPEC);
+  assert.equal(created.created, true);
+  assert.equal(created.skillMissing, false);
+
+  const observed = await adapter.verify(SPEC);
+  assert.equal(observed.transport.ok, true);
+  assert.equal(observed.schedulePresent, true);
+  assert.equal(observed.scheduleCron, '0 9 * * *');
+});
+
 test('editing an installation replaces its own schedule and leaves friends alone', async () => {
   const sb = sandbox();
   const adapter = ocAdapter(sb);

@@ -129,6 +129,14 @@ if (sub === 'get') {
 
 if (sub === 'add') {
   if (mode === 'fail-add') { console.error('declaration rejected'); process.exit(1); }
+  // Fidelity: the real CLI refuses a job whose delivery it cannot resolve. With
+  // more than one channel configured it demands an explicit `--channel`, unless
+  // the caller says delivery is best-effort. FAKE_OC_CHANNELS reproduces that
+  // install shape (e.g. "discord,telegram").
+  const channels = String(process.env.FAKE_OC_CHANNELS || '').split(',').map((c) => c.trim()).filter(Boolean);
+  if (channels.length > 1 && f['best-effort-deliver'] !== true && !f.channel) {
+    transportFailure(`invalid cron.add params: cron announce delivery requires an explicit channel when multiple channels are configured (${channels.join(', ')}): set --channel <id> or use --best-effort-deliver`);
+  }
   const declarationKey = f['declaration-key'] ? String(f['declaration-key']) : null;
   // Native dedupe: the Gateway keys declarations, so a retried add returns the
   // job that already exists instead of creating a second one.
