@@ -1027,15 +1027,25 @@ ${JSON_RULES}`;
 }
 
 function inboxPrompt(a) {
+  const action = a.bounded_action && typeof a.bounded_action === 'object' ? a.bounded_action : null;
+  const approved = action
+    ? `Approved action (${action.kind || 'bounded'}): ${action.label || ''}\nWhat will change: ${action.description || ''}\n`
+    : '';
   return `An Orbit inbox decision has been approved (${BASE}).
 Item: ${a.title || a.id}
 Selected: ${JSON.stringify(a.choices || a.actions || [])}
 Instruction: ${a.instruction || a.text || '(none)'}
-Body:
+${approved}Body:
 ${String(a.body || '').slice(0, 20000)}
 
-Carry out the approved action and report what you actually did.
-Return: {"reply":"<markdown report>"}
+Carry out exactly that approved action, then report what you actually did.
+Orbit records this step as executed only when you can show it happened, so:
+  - "applied": true only if you carried the action out and can describe what you observed afterwards.
+  - "evidence": what you observed that proves it — a read-back, the record you created, the
+    setting you changed. Short and concrete.
+  - If Orbit refused the change or you could not do it, set "applied": false and say exactly
+    what stopped you in "reply". Never claim it applied when it did not.
+Return: {"reply":"<markdown report>","applied":true|false,"evidence":{"what":"","observed":""}}
 ${JSON_RULES}`;
 }
 
@@ -1628,10 +1638,30 @@ async function artifactAction(a, token) {
   await call(`/agent/actions/${enc(a.id)}/complete`, 'POST', { reply: out.reply || '', revisionId, token, dispositions: out.dispositions || [] });
 }
 
+// What the bridge tells Orbit about applying a bounded action. Orbit records a
+// direct execution as done only on proof (t_3f391359: a `403 human_only` refusal
+// was recorded succeeded because any reply counted). For an action whose effect
+// Orbit does not track itself, the agent's own report is the only channel, so it
+// is forwarded exactly as given — never inferred from a reply, and never upgraded.
+// A report that does not say `applied: true` is sent as not applied.
+export const APPLICATION_PROOF_SCHEMA = 'orbit.direct_execute_proof/v1';
+
+export function applicationProof(out) {
+  const report = out && typeof out === 'object' ? out : {};
+  const evidence = report.evidence ?? report.observed ?? null;
+  return {
+    schema: APPLICATION_PROOF_SCHEMA,
+    applied: report.applied === true,
+    evidence: (evidence && typeof evidence === 'object') || typeof evidence === 'string' ? evidence : null,
+  };
+}
+
 async function inboxAction(a, token) {
   const out = await runActionAgent(a, token, inboxPrompt(a));
   if (out.reply) await call(`/agent/actions/${enc(a.id)}/progress`, 'POST', { status: 'working', reply: out.reply, token });
-  await call(`/agent/actions/${enc(a.id)}/complete`, 'POST', { reply: out.reply || '', token });
+  await call(`/agent/actions/${enc(a.id)}/complete`, 'POST', {
+    reply: out.reply || '', token, proof: applicationProof(out),
+  });
 }
 
 async function mastheadAction(a, token) {

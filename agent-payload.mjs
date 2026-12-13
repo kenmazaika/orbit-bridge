@@ -26,6 +26,10 @@ const ANSI = /\u001b\[[0-9;]*[A-Za-z]/g;
 const PAYLOAD_KEYS = new Set([
   'reply', 'plan', 'interaction', 'result', 'continue', 'state', 'artifact',
   'markdown', 'review', 'dispositions', 'brief', 'asset', 'publication',
+  // A direct execute reports whether the approved bounded action was actually
+  // applied, and what was observed. Dropping these would leave the product with a
+  // reply and no proof, which is exactly the record that lied on staging (t_3f391359).
+  'applied', 'evidence',
 ]);
 
 /** Envelope fields that carry the model's own text, in preference order. */

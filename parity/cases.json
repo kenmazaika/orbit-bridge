@@ -3,7 +3,7 @@
   "source": {
     "repo": "kenmazaika/orbit-bridge",
     "path": "agent-payload.mjs",
-    "blobSha1": "13a357234db2deaf10c3b9edfbbfdfacdc51810c"
+    "blobSha1": "8dc3091a7032a7df380d7abf4b038eaee38a33d7"
   },
   "generatedBy": "scripts/export-parity-cases.mjs",
   "note": "The parser in this corpus is authoritative. Vendored byte-for-byte by the hosted edition; regenerate and copy after ANY change to agent-payload.mjs.",
@@ -302,6 +302,26 @@
         "unreadable": true,
         "runtimeError": true,
         "reason": "runtime error (JSON without a readable reply (274 chars))"
+      }
+    },
+    {
+      "name": "inline:direct-execute-application-report-survives",
+      "input": "{\"reply\":\"Archived three drafts.\",\"applied\":true,\"evidence\":{\"what\":\"archive listing\",\"observed\":\"3 drafts in Archive\"}}",
+      "expected": {
+        "reply": "Archived three drafts.",
+        "applied": true,
+        "evidence": {
+          "what": "archive listing",
+          "observed": "3 drafts in Archive"
+        }
+      }
+    },
+    {
+      "name": "inline:direct-execute-refusal-carries-no-application-claim",
+      "input": "{\"reply\":\"Not enabled. 403 human_only. No schedule was created.\",\"plan\":null}",
+      "expected": {
+        "reply": "Not enabled. 403 human_only. No schedule was created.",
+        "plan": null
       }
     }
   ]

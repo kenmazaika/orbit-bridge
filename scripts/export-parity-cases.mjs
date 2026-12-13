@@ -68,6 +68,15 @@ const INLINE = {
     final: 'provider failed: 401 api.openai.com/v1/responses cf-ray=abc123',
     payloads: [{ text: 'provider failed: 401 api.openai.com/v1/responses cf-ray=abc123' }],
   }),
+  'direct-execute-application-report-survives': JSON.stringify({
+    reply: 'Archived three drafts.',
+    applied: true,
+    evidence: { what: 'archive listing', observed: '3 drafts in Archive' },
+  }),
+  'direct-execute-refusal-carries-no-application-claim': JSON.stringify({
+    reply: 'Not enabled. 403 human_only. No schedule was created.',
+    plan: null,
+  }),
 };
 
 const cases = [];
