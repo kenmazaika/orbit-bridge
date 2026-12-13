@@ -1339,9 +1339,64 @@ const handlers = {
   'workflow.run': workflowAction,
 };
 
+// ---- D3b: observe the scheduler across a plan turn --------------------------
+// The product is the authority on what was approved; the bridge is the only
+// component that can see the agent's machine. These helpers turn two scheduler
+// reads into a small, serialisable divergence the product can refuse to ignore.
+export function schedulerSnapshot(jobs) {
+  const map = new Map();
+  for (const j of Array.isArray(jobs) ? jobs : []) {
+    const id = String(j?.id || '').trim();
+    if (!id) continue;
+    map.set(id, {
+      id,
+      name: String(j?.name || j?.label || ''),
+      description: String(j?.description || ''),
+      cron: String(j?.schedule?.expr || j?.cron || ''),
+      enabled: j?.enabled !== false,
+      signature: JSON.stringify([
+        String(j?.name || ''), j?.enabled !== false,
+        String(j?.schedule?.expr || j?.cron || ''),
+        String(j?.payload?.message || j?.message || ''),
+      ]),
+    });
+  }
+  return map;
+}
+
+export function schedulerDivergence(before, after) {
+  const norm = (v) => (v instanceof Map ? v : schedulerSnapshot(v));
+  const b = norm(before);
+  const a = norm(after);
+  const added = [];
+  const removed = [];
+  const changed = [];
+  for (const [id, job] of a) if (!b.has(id)) added.push(job);
+  for (const [id, job] of b) if (!a.has(id)) removed.push(job);
+  for (const [id, job] of a) {
+    const old = b.get(id);
+    if (old && old.signature !== job.signature) changed.push(job);
+  }
+  return { added, removed, changed };
+}
+
+async function snapshotSchedulerNow() {
+  try {
+    return schedulerSnapshot(await adapterFor(inferRuntime()).listJobs());
+  } catch {
+    return null; // an unobservable scheduler is not a clean bill of health; it is unknown
+  }
+}
+
 async function workAction(a, token, context = {}) {
   const outbox = context.outbox || resultOutbox();
   const ctx = await workState(a);
+  // D3b — a plan turn must not change the machine's schedule before a human
+  // approves. Orbit cannot stop an agent that has its own tools, so the bridge
+  // observes the runtime's scheduler across a plan turn and reports any
+  // divergence instead of letting the product record a plan that already ran.
+  const observesScheduler = String(a.action) === 'work.plan';
+  const schedulerBefore = observesScheduler ? await snapshotSchedulerNow() : null;
   // A draft step names the authoring skill that must write it. Load that skill
   // before the agent runs: if it was uninstalled since the person chose it, this
   // is a clean, non-retryable refusal — the Work stays open and no draft exists.
@@ -1497,12 +1552,28 @@ async function workAction(a, token, context = {}) {
     };
   }
 
+  // D3b: what the machine's schedule looks like now, compared with the snapshot
+  // taken before the plan turn. Reported, not swallowed.
+  let sideEffects = null;
+  if (observesScheduler && schedulerBefore) {
+    const after = await snapshotSchedulerNow();
+    if (after) {
+      const d = schedulerDivergence(schedulerBefore, after);
+      if (d.added.length || d.removed.length || d.changed.length) sideEffects = d;
+    }
+  }
+
   const wantsContinue = out.continue === true;
   // Contract, not preference: a turn that reports "working" without asking for a
   // continuation leaves the UI spinning and the human uninformed. Default to the
   // honest pause instead of the dead state.
   let nextState = ['awaiting_direction', 'awaiting_feedback', 'awaiting_authorization', 'awaiting_manual', 'completed', 'working']
     .includes(String(out.state)) ? String(out.state) : (plan ? 'awaiting_direction' : 'awaiting_feedback');
+  // A plan is a proposal awaiting a human. The agent may have chosen
+  // "awaiting_feedback" (or "completed") because the same turn also reported a
+  // result; that declaration cannot close the gate. The server enforces this too;
+  // the bridge stops sending the wrong state in the first place. (D3)
+  if (plan) nextState = 'awaiting_direction';
   if (nextState === 'working' && !wantsContinue) nextState = 'awaiting_feedback';
   // "Completed" is a delivery claim. If the document could not be confirmed, the ball
   // is with the human: the work ran, the artifact did not.
@@ -1523,6 +1594,8 @@ async function workAction(a, token, context = {}) {
     brief: out.brief && typeof out.brief === 'object' ? out.brief : null,
     continue: wantsContinue,
     state: nextState,
+    // D3b: schedules the agent changed during an unapproved plan turn.
+    ...(sideEffects ? { sideEffects } : {}),
     token,
   }, { actionId: a.id, workId: a.work_id, outbox });
 }
