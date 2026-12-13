@@ -1755,6 +1755,11 @@ async function processAction(a) {
     throw e;
   }
   const token = claimed.claim_token || claimed.token;
+  // The failure report is issued from `main`'s poll loop, a different scope from this
+  // claim. The server fences its `fail` update on the claim token, so the token has to
+  // travel on the action object: without it the report is refused `409 claim_lost`, the
+  // row stays claimed until its lease sweeps, and the agent's real error is lost.
+  a.claim_token = token;
   const handler = handlers[a.action];
   if (!handler) throw new Error(`no handler for ${a.action}`);
   // From here the action is claimed and will be marked `working` by the handler's
@@ -1836,7 +1841,9 @@ async function main() {
           // is not. Losing this report leaves the step claimed until its lease expires,
           // so it gets the same bounded retry as any other delivery.
           const retryable = e.status ? Boolean(e.retryable) : true;
-          const reported = await reportActionFailure(apiRequest, a.id, redactSecrets(e.message), undefined, { retryable });
+          // The token this process claimed the action with, carried out of
+          // `processAction`. A report without it is fenced off by the server.
+          const reported = await reportActionFailure(apiRequest, a.id, redactSecrets(e.message), a.claim_token, { retryable });
           if (!reported) {
             console.error(`[${a.id}] failure report not delivered`
               + `${e.spoolPath ? `; completed result remains spooled at ${e.spoolPath}` : ''}`);
