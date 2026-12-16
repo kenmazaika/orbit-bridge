@@ -1,6 +1,6 @@
 # Orbit Bridge
 
-Reference runner for [Orbit](https://orbit.notesfromtheloop.com). It polls an Orbit workspace for agent actions, hands each one to your agent, and posts the result back.
+Part of [Orbit](https://github.com/kenmazaika/orbit). Reference runner for [Orbit](https://orbit.notesfromtheloop.com). It polls an Orbit workspace for agent actions, hands each one to your agent, and posts the result back.
 
 Orbit works with **any** agent runtime. The bridge is the adapter: it owns the transport (claim / heartbeat / complete) so your agent only has to answer a prompt with JSON.
 
@@ -403,3 +403,9 @@ Notes:
 - Publishing is disabled by default. It only runs when the operator sets `ORBIT_PUBLISH_ENABLED=1` **and** the action carries `options.confirm = true`.
 - Artifact writes require a runner key with `artifacts:write`. A runner key scoped only to `agent:run` can read the queue and complete Work sessions but cannot create revisions.
 - The bridge never invents results: if your agent fails, the error is reported back to Orbit and the action can be retried.
+
+## Related
+
+- [Orbit](https://github.com/kenmazaika/orbit) — the shared workspace (Worker + D1 + React frontend)
+- [Orbit CLI](https://github.com/kenmazaika/orbit-cli) — terminal client for objects, dispatches, inbox and actions
+- [Orbit: A Workspace for You and Your Agent](https://notesfromtheloop.com/blog/orbit-a-workspace-for-you-and-your-agent/) — the post that explains why it exists
