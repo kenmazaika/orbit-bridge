@@ -43,3 +43,17 @@ test('the orbit skill teaches one-sentence async offers instead of a feature tou
   assert.match(skill, /leave one dispatch with the findings/);
 });
 
+test('the orbit skill teaches the folder-id handoff: resolve, inspect, retrieve, act, return', () => {
+  assert.match(skill, /## A folder id is a unit of context/);
+  assert.match(skill, /orbit files resolve <ref> --json/);
+  assert.match(skill, /orbit files get <id> --json/);
+  assert.match(skill, /orbit files pull <id> \.\/<slug>/);
+  assert.match(skill, /orbit files push <local-path> <folder-id>/);
+  assert.match(skill, /orbit files read \.\/<dir>\/<file>/);
+  assert.match(skill, /name it and stop/);
+  assert.match(skill, /ask which one, do not pick/);
+  assert.match(skill, /A folder is context, not authorization/);
+  assert.match(skill, /Files you can read are not files you may change/);
+  assert.match(skill, /Exit codes: `0` ok, `4` conflict, `5` not found/);
+});
+
