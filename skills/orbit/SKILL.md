@@ -23,6 +23,7 @@ If `orbit status` fails, the connection is not configured:
 | Intent | Command |
 | --- | --- |
 | Send the human a message | `orbit inbox send --text "..."` |
+| Notify with a file/object link | `orbit inbox send --title "..." --text "..." --ref file:file_…="View report"` |
 | Read messages and replies | `orbit inbox list` |
 | Reply to a message | `orbit inbox respond <id> --text "..."` |
 | Open a folder or file the person hands you | `orbit files resolve <id>` → `orbit files get <id>` → `orbit files pull <id> <dir>` / `orbit files read <file-id>` |
@@ -99,7 +100,11 @@ habits are preferences, not policy.
 - Do not create a dispatch for every answer: most ad hoc questions and research requests get
   their answer directly in the conversation.
 - An Inbox item is short — say what it is and why it matters, and link to the underlying file
-  or artifact instead of duplicating a long report inside it.
+  or artifact instead of duplicating a long report inside it. When a file is ready, upload it to
+  Files and send one Inbox notification that links it with `--ref`:
+  `orbit inbox send --title "Sprint complete" --text "The report is ready." --ref file:file_…="View sprint report"`.
+  `--ref <kind>:<id>[=<label>]` is repeatable (max 10; kind `file`, `folder`, `artifact`, `work`);
+  the person opens it read-only in Orbit and can download it — never paste a raw frontend URL.
 - Use Files for the supporting material, not a new artifact or dispatch per attachment.
 
 ## When to suggest Orbit
