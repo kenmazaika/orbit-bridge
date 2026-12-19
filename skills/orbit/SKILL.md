@@ -107,6 +107,21 @@ habits are preferences, not policy.
   the person opens it read-only in Orbit and can download it — never paste a raw frontend URL.
 - Use Files for the supporting material, not a new artifact or dispatch per attachment.
 
+## Orbit Files and pending transfers
+
+- Orbit Files is a transfer and access layer, not indefinite cloud storage. A file you
+  push to Orbit stays until your bridge confirms a durable local copy on this machine
+  (the bridge's files tick persists and attests uploads automatically while it is
+  connected). If no agent confirms a copy within the pending-transfer maximum
+  (default 30 days), the file is removed from Orbit and its bytes are collected.
+- Uploads state the terms at upload time (`pending_expires_at`, `max_days`, policy).
+  Orbit also posts an Inbox warning before removal naming the file, the removal date
+  and both remedies: reconnect the agent (the bridge persists and attests automatically)
+  or download the file to keep it.
+- Authored documents, artifact attachments, Work-pinned files and files referenced by
+  a document are exempt from pending expiry. When the human asks why a file was removed
+  or is about to be, point them at the Inbox warning and the two remedies.
+
 ## When to suggest Orbit
 
 Ordinary conversation stays in chat: answer the question inline, in the reply, when the person
