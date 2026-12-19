@@ -801,6 +801,14 @@ function workPrompt(a, ctx) {
   const state = ctx?.state || null;
   const mode = state?.work?.mode || a.mode || (a.action === 'work.plan' ? 'plan' : a.action === 'work.explore' ? 'explore' : 'execute');
   const { w, genesis, planBlock } = workSessionBlock(state);
+  const dest = deliveryDestination(state);
+  const destinationBlock = dest && dest.kind === 'session'
+    ? `DESTINATION — this Work session (chosen by the person). Leave the deliverable in the reply; do NOT create or revise an Orbit artifact.\n`
+    : dest && dest.kind === 'artifact' && dest.mode === 'existing' && dest.artifact_id
+      ? `DESTINATION — existing Orbit artifact ${dest.artifact_id} (chosen by the person). Revise THAT artifact and never create a new one: return the revised full document in the "artifact" field (Orbit publishes it onto ${dest.artifact_id}), or publish it yourself with \`orbit artifact revise ${dest.artifact_id} --file <path>\`${a.work_id ? ` --work-session ${a.work_id}` : ''}. The revision in Orbit IS the delivery: a draft returned only in the reply, or saved to a local file or vault path, leaves the Work open as failed (no_artifact). Report the artifact id in result.links (or result.artifactId).\n`
+      : dest && dest.kind === 'artifact'
+        ? `DESTINATION — a new Orbit artifact (chosen by the person). Create the deliverable as a new artifact: return the full document in the "artifact" field (Orbit creates the artifact linked to this session), or publish it yourself with \`orbit artifact create --title "<title>" --file <path>\`${a.work_id ? ` --work-session ${a.work_id}` : ''}. A draft returned only in the reply or saved to a local file/vault path is not a delivery and leaves the Work open as failed (no_artifact). Report the artifact id in result.links (or result.artifactId).\n`
+        : '';
   const transcript = workTranscript(state);
   const input = a.input || a.payload || {};
   // The queued reason is metadata for the runner; the human's words are in the transcript.
@@ -816,7 +824,7 @@ function workPrompt(a, ctx) {
 This session starts from the genesis above. Investigate before you plan: use your own tools to check whether it is still worth doing and what is missing, rather than paraphrasing the source into a checklist. Answer the person's actual question, then propose 2-5 concrete steps. Do not start external actions.`
     : mode === 'explore'
       ? `YOUR TASK — EXPLORE
-Think alongside the person. Respond to what they actually said in the conversation above, build on what is already settled, and say something they did not already know. Do not restate the brief. No plan, no external actions. If the person asks for the document itself, hand it over in this turn with the artifact field below — a draft inside the workspace is not an external action.`
+Think alongside the person. Respond to what they actually said in the conversation above, build on what is already settled, and say something they did not already know. Do not restate the brief. No external actions. If the person asks for the document itself, hand it over in this turn with the artifact field below — a draft inside the workspace is not an external action. When there is enough material for a deliverable, or the person asks you for a plan ("propose the plan", "return it in the plan field"), propose it in the \`plan\` field (goal, rationale, optional installed skill, 2-4 steps) — a plan written only in the reply prose with plan:null is a failed turn and leaves the plan card unrendered.`
       : `YOUR TASK — EXECUTE
 Do the work in this session now, and use the conversation above: the person's words, your own earlier replies, and the accepted plan are all context you already have. Never ask the person to repeat something that appears above. If something above answers their question, use it.`;
 
@@ -833,7 +841,7 @@ ${genesis}${agentContext()}
 CONVERSATION SO FAR (oldest to newest; "user" is the human you are talking to)
 ${transcript}
 
-${planBlock}THIS TURN
+${planBlock}${destinationBlock}THIS TURN
 Action: ${a.action}${a.reason ? ` (reason: ${a.reason})` : ''}
 Action input: ${taskText}
 ${contextWarning}
@@ -935,6 +943,22 @@ function workArtifactId(a) {
   return key ? `work-${key}` : '';
 }
 
+// The delivery destination the person chose on the accepted plan (or on the
+// session). It is a contract: an existing artifact must be revised, a "new"
+// destination must create one, and a session destination creates nothing.
+export function deliveryDestination(state) {
+  const raw = (state?.currentPlan && (state.currentPlan.deliverTo || state.currentPlan.deliver_to))
+    || (state?.work && (state.work.deliverTo || state.work.deliver_to))
+    || null;
+  if (!raw || typeof raw !== 'object') return null;
+  const kind = raw.kind === 'session' ? 'session' : (raw.kind === 'artifact' ? 'artifact' : null);
+  if (!kind) return null;
+  if (kind === 'session') return { kind: 'session' };
+  const id = String(raw.artifact_id || raw.artifactId || '').trim();
+  const mode = raw.mode === 'existing' || id ? 'existing' : 'new';
+  return { kind: 'artifact', mode, ...(mode === 'existing' && id ? { artifact_id: id } : {}) };
+}
+
 // Where an agent may name a file for `artifact.file`: its own workspace first, then
 // the home it works in and the scratch dir agents commonly draft into. A relative
 // path is tried inside each root; an absolute path must resolve inside one of them.
@@ -1025,12 +1049,18 @@ export async function saveWorkArtifact(a, spec, opts = {}) {
   const title = String(spec?.title || '').trim().slice(0, 200);
   if (!title) throw new Error('the artifact has no title');
   const { content, file } = readArtifactSource(spec, opts.env || process.env);
-  const externalId = workArtifactId(a);
+  // A chosen existing-artifact destination is the target; otherwise the session's
+  // own deterministic artifact id.
+  const targetId = String(opts.targetId || '').trim();
+  const externalId = targetId || workArtifactId(a);
   if (!externalId) throw new Error('this turn has no work session to attach an artifact to');
-  const created = await call('/objects', 'POST', {
-    kind: 'orbit.artifact', title, externalId, data: {}, work_session_id: a.work_id,
-  });
-  const id = created?.object?.externalId || created?.object?.id || externalId;
+  let id = externalId;
+  if (!targetId) {
+    const created = await call('/objects', 'POST', {
+      kind: 'orbit.artifact', title, externalId, data: {}, work_session_id: a.work_id,
+    });
+    id = created?.object?.externalId || created?.object?.id || externalId;
+  }
   // Send the base explicitly, including `null` ("there was no current revision").
   // Omitting it means "whatever is current at request time", which is how a stale
   // second writer replaced a good revision 13 seconds after it landed.
@@ -1051,8 +1081,10 @@ export async function saveWorkArtifact(a, spec, opts = {}) {
 // What revision the session's artifact was on before the agent ran. An unknown base
 // is treated as "no current revision": publishing then can only succeed when there is
 // genuinely nothing to overwrite, so a failed read can never cause a lost update.
-async function artifactBase(a) {
-  const externalId = workArtifactId(a);
+async function artifactBase(a, dest = null) {
+  const externalId = dest && dest.kind === 'artifact' && dest.mode === 'existing' && dest.artifact_id
+    ? dest.artifact_id
+    : workArtifactId(a);
   if (!externalId) return { externalId: '', exists: false, revisionId: null, verified: true, title: '' };
   try {
     const res = await call(`/objects/${enc(externalId)}`);
@@ -1208,12 +1240,13 @@ const handlers = {
 async function workAction(a, token, context = {}) {
   const outbox = context.outbox || resultOutbox();
   const ctx = await workState(a);
+  const dest = deliveryDestination(ctx?.state);
   // Capture the base BEFORE the agent runs. A revision the agent publishes during the
   // turn then differs from this base, and the automatic publish below receives 409
   // instead of overwriting it. This is the guard the incident needed: the explicit
   // 19,158-byte revision was V2, and 13 seconds later an automatic write that had
   // read V1 replaced it with a 20-byte transport value.
-  const base = await artifactBase(a);
+  const base = await artifactBase(a, dest);
   // Everything created at or after this instant belongs to this turn. A claim is only
   // grounded when the store shows a revision from this window (or the exact revision
   // the bridge itself just published).
@@ -1225,11 +1258,12 @@ async function workAction(a, token, context = {}) {
   // reported complete, so a failure reaches the human in the same reply instead of
   // after they were told the document exists.
   let artifact = null;
-  if (out.artifact && typeof out.artifact === 'object') {
+  if (out.artifact && typeof out.artifact === 'object' && !(dest && dest.kind === 'session')) {
     try {
       artifact = await saveWorkArtifact(a, out.artifact, {
         baseRevisionId: base.revisionId,
         revisionId: a.id ? `revision_work_${a.id}` : undefined,
+        targetId: dest && dest.kind === 'artifact' && dest.mode === 'existing' ? dest.artifact_id : undefined,
       });
     } catch (e) {
       if (e.status === 409) {
@@ -1270,18 +1304,30 @@ async function workAction(a, token, context = {}) {
 
   // ---- ground the delivery claim in the store, not in the reply text --------------
   // The durable identity from the bridge's own publish wins. Otherwise the store must
-  // show a revision created during this turn on the session artifact or on an artifact
-  // the result actually links to.
-  const linkedIds = (Array.isArray(result?.links) ? result.links : []).map(artifactLinkId).filter(Boolean);
+  // show a revision created during this turn on the chosen destination, the session
+  // artifact, or an artifact the result links to / names (bare ids included — the
+  // store check rejects anything that is not an artifact revised in this turn).
+  const links = Array.isArray(result?.links) ? result.links : [];
+  const linkedIds = links.map(artifactLinkId).filter(Boolean);
+  const bareLinkIds = links.filter((l) => typeof l === 'string' && !artifactLinkId(l)).map((l) => l.trim()).filter(Boolean);
+  const resultArtifactId = String(result?.artifactId || result?.artifact_id || '').trim();
+  const sessionState = ctx?.state || null;
   const candidates = [];
   const addCandidate = (id) => { const v = String(id || '').trim(); if (v && !candidates.includes(v)) candidates.push(v); };
-  addCandidate(base.externalId);
-  addCandidate(artifact?.id);
+  addCandidate(dest && dest.kind === 'artifact' ? dest.artifact_id : '');
+  addCandidate(sessionState?.work?.genesis?.artifact_id);
+  if (String(sessionState?.work?.genesis?.type || '') === 'artifact') addCandidate(sessionState?.work?.genesis?.ref);
+  addCandidate(resultArtifactId);
   for (const id of linkedIds) addCandidate(id);
+  for (const id of bareLinkIds) addCandidate(id);
+  addCandidate(artifact?.id);
+  addCandidate(base.externalId);
 
-  const referencedIds = [artifact?.id, ...linkedIds].filter(Boolean);
+  const referencedIds = [artifact?.id, dest?.artifact_id, sessionState?.work?.genesis?.artifact_id, resultArtifactId, ...linkedIds, ...bareLinkIds].filter(Boolean);
   let delivery = null;
-  if (artifact?.revisionId) {
+  if (dest && dest.kind === 'session') {
+    delivery = { confirmed: true, destination: 'session' };
+  } else if (artifact?.revisionId) {
     // The publish response named the revision it created: that is the durable identity
     // this turn carried, not prose. Read it back to confirm it is still current; a
     // read-back that is unavailable does not turn an accepted revision into a promise.
@@ -1297,8 +1343,7 @@ async function workAction(a, token, context = {}) {
     // A 409 named the current revision: that is the store speaking, and the automatic
     // write must not retry. Verify it exists and is still current.
     const asserted = artifact?.skipped === 'newer_revision' ? artifact.currentRevisionId : null;
-    const ordered = [artifact?.id, ...linkedIds, base.externalId].filter(Boolean);
-    for (const id of [...new Set(ordered)]) {
+    for (const id of candidates) {
       const check = await verifyArtifactDelivery(id, { since: turnStartedAt, assertedRevisionId: asserted });
       if (check.confirmed) { delivery = check; break; }
       if (!delivery) delivery = check;
@@ -1322,7 +1367,12 @@ async function workAction(a, token, context = {}) {
   }
 
   const claim = claimsArtifactDelivery(agentReply);
-  if (delivery.confirmed) {
+  if (delivery && delivery.confirmed && delivery.destination === 'session') {
+    result = {
+      ...(result || {}),
+      delivery: { confirmed: true, destination: 'session' },
+    };
+  } else if (delivery.confirmed) {
     const link = {
       label: delivery.title || artifact?.title || 'Artifact',
       url: appUrl(`/artifacts/${encodeURIComponent(delivery.artifactId)}`),
@@ -1333,6 +1383,7 @@ async function workAction(a, token, context = {}) {
     }
     result = {
       ...(result || {}),
+      artifactId: delivery.artifactId,
       delivery: { confirmed: true, artifactId: delivery.artifactId, revisionId: delivery.revisionId, number: delivery.number ?? null },
     };
   } else if (claim) {
