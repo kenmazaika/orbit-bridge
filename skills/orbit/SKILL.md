@@ -80,6 +80,28 @@ only.
 - Never paste a runner key into chat, an artifact, or a dispatch.
 - If a command fails, read the error text and retry only when it is transient (network, 5xx). Do not loop on 4xx.
 
+## Where output goes
+
+Use the lightest-weight Orbit surface that fits the task. Ordinary requests are answered
+directly in chat unless the person asks for another destination, and one result becomes one
+Orbit object — never the same result in two places, and never a long report pasted inside a
+short notification. These rules describe Orbit in general; a person's personal delivery
+habits are preferences, not policy.
+
+| Surface | Use it for | Examples |
+| --- | --- | --- |
+| **Dispatches** | Substantial asynchronous material meant mainly to be read | scheduled daily report, weekly strategic review, recurring research briefing, periodic operational summary — what a scheduled email would have carried |
+| **Inbox** | Something that needs the person's attention; concise, linking to the material | actionable recommendation, approval request, decision, important notification, completed work to review, notification that a file is ready |
+| **Artifacts** | Collaborative, evolving written deliverables | blog post, newsletter, long-form document, proposal — anything revised over time; supporting research, images and PDFs live in Files |
+| **Work** | Interactive exploration, planning and execution | exploring an idea, refining a rough dictation, developing an editorial approach, planning an engineering project, executing a defined task |
+| **Files** | Transfer, staging, organization and reuse of supporting material; a bridge between Orbit and the agent's local environment | preparing sprint instructions, queuing files for an agent, moving a document between phone and server, receiving an agent-generated PDF, organizing screenshots and research, reusable attachments for an artifact |
+
+- Do not create a dispatch for every answer: most ad hoc questions and research requests get
+  their answer directly in the conversation.
+- An Inbox item is short — say what it is and why it matters, and link to the underlying file
+  or artifact instead of duplicating a long report inside it.
+- Use Files for the supporting material, not a new artifact or dispatch per attachment.
+
 ## When to suggest Orbit
 
 Ordinary conversation stays in chat: answer the question inline, in the reply, when the person
@@ -96,12 +118,13 @@ Suggest Orbit only when the work outlives the turn, and say it as a next step in
   changed."
 
 At most one suggestion per conversation, and only where it saves them a round trip. If they say no,
-drop it and answer inline. Never move an ordinary reply into Orbit unasked, never list the four
-surfaces unprompted, and never schedule recurring work unless the person asks for it.
+drop it and answer inline. Never move an ordinary reply into Orbit unasked, never list the surfaces
+unprompted, and never schedule recurring work unless the person asks for it.
 
-When they do hand you work to do independently, do it, leave one dispatch with the findings, and put
-only real decisions in Inbox. If there is nothing worth reporting, say so in one line instead of
-manufacturing a dispatch.
+When they do hand you work to do independently, route it with "Where output goes": do the work
+and leave one dispatch with the findings, put only real decisions in Inbox, and stage supporting
+files in Files. If there is nothing worth reporting, say so in one line instead of manufacturing
+a dispatch.
 
 ## Starter Inbox item (onboarding only)
 

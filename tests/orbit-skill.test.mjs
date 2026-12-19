@@ -57,3 +57,22 @@ test('the orbit skill teaches the folder-id handoff: resolve, inspect, retrieve,
   assert.match(skill, /Exit codes: `0` ok, `4` conflict, `5` not found/);
 });
 
+test('the orbit skill carries the delivery-routing guide for all five surfaces', () => {
+  // PROMPT §2 (Great Sage G06): the same routing rules must reach every agent surface.
+  assert.match(skill, /## Where output goes/);
+  assert.match(skill, /Use the lightest-weight Orbit surface that fits the task/);
+  assert.match(skill, /answered\s+directly in chat/);
+  assert.match(skill, /one result becomes one\s+Orbit object/);
+  assert.match(skill, /personal delivery\s+habits are preferences, not policy/);
+  for (const surface of ['**Dispatches**', '**Inbox**', '**Artifacts**', '**Work**', '**Files**']) {
+    assert.ok(skill.includes(surface), `routing table names ${surface}`);
+  }
+  assert.match(skill, /Substantial asynchronous material meant mainly to be read/);
+  assert.match(skill, /Something that needs the person's attention; concise, linking to the material/);
+  assert.match(skill, /Collaborative, evolving written deliverables/);
+  assert.match(skill, /Interactive exploration, planning and execution/);
+  assert.match(skill, /Transfer, staging, organization and reuse of supporting material/);
+  assert.match(skill, /Do not create a dispatch for every answer/);
+  assert.match(skill, /link to the underlying file\s+or artifact instead of duplicating a long report/);
+});
+

@@ -316,6 +316,19 @@ own skill root (`$HERMES_HOME/skills` or `$OPENCLAW_WORKSPACE/skills`) and then 
 that runtime's schedule. You do not copy them by hand for that path, and an existing
 installed copy is never overwritten — a local edit belongs to the person who made it.
 
+`skills/orbit/SKILL.md` is the canonical delivery-routing guide: it teaches an agent which
+Orbit surface an outcome belongs on — **Dispatches** (substantial async reading), **Inbox**
+(needs attention; concise, links to the material), **Artifacts** (evolving documents), **Work**
+(exploration, plans, execution) and **Files** (transfer, staging, reuse) — under the rule that
+the lightest mechanism wins, ordinary requests stay in chat, and one result becomes one object.
+The same wording is mirrored in `orbit --help` / `orbit-cli/README.md` and in core
+`docs/agent-routing.md`. Because an installed copy is never overwritten, updating it means
+replacing the directory explicitly:
+
+```bash
+rm -rf "$DEST/orbit" && cp -r skills/orbit "$DEST/"   # then restart the bridge
+```
+
 To install any skill from the bundle yourself, copy it into your agent's skill directory,
 never overwriting a skill you have edited:
 
