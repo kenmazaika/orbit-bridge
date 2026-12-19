@@ -344,6 +344,16 @@ fresh checkout can prove it received exactly the published bytes:
 node -e "import('./lib/native-schedule.mjs').then(m=>console.log(m.inspectSkill('skills/personal-strategist').contentHash))"
 ```
 
+## Durable files
+
+The same poll loop also runs the durable-file tick: new uploads are downloaded,
+sha256-verified, stored under the bridge's own durable directory
+(`~/.local/state/orbit-bridge/<environment>/durable-files`) and attested, and evicted
+files are restored from that local copy when Orbit asks for them. There is no LLM call,
+no approval and no Work session on this path, and the agent needs no configuration.
+See [`docs/durable-files.md`](docs/durable-files.md) for the layout, the periodic
+reconciliation rules and the `orbit files durable` inspector.
+
 ## Upgrading an existing install
 
 **The bridge does not auto-update.** Publishing a release changes GitHub; it does not

@@ -21,6 +21,7 @@ import {
 } from './result-delivery.mjs';
 import { CleanRoomRefused, adapterIsolationViolations } from './lib/clean-room.mjs';
 import { adapterFor, conflictObservation, inferRuntime, RuntimeUnavailable } from './lib/native-schedule.mjs';
+import { DurableStore, durableFilesDir, filesTick } from './durable-files.mjs';
 
 /**
  * ORBIT_BASE is the Orbit *origin*: that is what the README and the setup instruction
@@ -243,22 +244,36 @@ const requestTimeoutMs = () => positiveMs(process.env.ORBIT_BRIDGE_REQUEST_TIMEO
 // headers and then stall forever, and a completed result must not wait on that. A
 // connection failure is a typed `TransportFailure`, so callers can tell "the agent
 // finished but the wire failed" from "Orbit refused this".
-async function call(path, method = 'GET', body, { timeoutMs, signal } = {}) {
+async function call(path, method = 'GET', body, { timeoutMs, signal, raw, headers } = {}) {
   const guard = deadlineGuard({
     timeoutMs: positiveMs(timeoutMs, requestTimeoutMs()), label: `${method} ${path}`, signal,
   });
+  // Binary bodies (file bytes for the durable restore) are sent untouched with the
+  // caller's content-type; JSON objects keep the historical encoding.
+  const binaryBody = body instanceof Uint8Array || Buffer.isBuffer(body) || body instanceof ArrayBuffer;
   try {
     const res = await guard.race(fetch(BASE + path, {
       method,
       headers: {
         Authorization: `Bearer ${TOKEN}`,
-        'Content-Type': 'application/json',
         'User-Agent': `orbit-bridge/${VERSION}`,
+        ...(binaryBody ? {} : { 'Content-Type': 'application/json' }),
+        ...(headers || {}),
       },
-      body: body === undefined ? undefined : JSON.stringify(body),
+      body: body === undefined ? undefined : (binaryBody ? body : JSON.stringify(body)),
       redirect: 'follow',
       signal: guard.signal,
     }));
+    if (raw) {
+      if (!res.ok) {
+        let detail = '';
+        try { detail = (await guard.race(res.text())).slice(0, 300); } catch {}
+        const error = httpFailure(method, path, res.status, detail);
+        throw error;
+      }
+      const buf = await guard.race(res.arrayBuffer());
+      return new Uint8Array(buf);
+    }
     const text = await guard.race(res.text());
     const type = String(res.headers.get('content-type') || '');
     // A redirect that lands on an HTML page means the request never reached the API:
@@ -299,8 +314,8 @@ async function call(path, method = 'GET', body, { timeoutMs, signal } = {}) {
  * is an object. This is the only adapter the shared implementation needs from an
  * edition, so the outbox and retry logic cannot differ between them.
  */
-async function apiRequest(path, { method = 'GET', body, timeoutMs, signal } = {}) {
-  return call(path, method, body, { timeoutMs, signal });
+async function apiRequest(path, { method = 'GET', body, timeoutMs, signal, raw, headers } = {}) {
+  return call(path, method, body, { timeoutMs, signal, raw, headers });
 }
 
 // ------------------------------------------------------- workflow catalog ---
@@ -1683,6 +1698,19 @@ async function main() {
   } catch (error) {
     console.error(`orbit-bridge: spooled result delivery failed: ${error.message}`);
   }
+  // Durable files (ARCHITECTURE §4–§5): one store per process, rooted in the bridge's
+  // own environment state directory so two bridges never share custody of bytes.
+  let durableStore = null;
+  const filesEnabled = String(process.env.ORBIT_BRIDGE_FILES ?? '1') !== '0';
+  if (filesEnabled) {
+    try {
+      durableStore = new DurableStore({ root: durableFilesDir(process.env, bridgeStateDir(process.env)) });
+      durableStore.cleanupTmp();
+    } catch (error) {
+      console.error(`files tick disabled: ${error.message}`);
+      durableStore = null;
+    }
+  }
   let backoff = INTERVAL;
   // Repeated failures are evidence the agent changed after startup; re-verify rather
   // than keep polling and showing the last good result.
@@ -1733,6 +1761,23 @@ async function main() {
       console.error(`poll: ${e.message}`);
       noteFailure();
       backoff = Math.min(backoff * 2, 60000);
+    }
+    // Durable files: persist new uploads, restore evicted files, purge deleted ones,
+    // and reconcile the local store when due. Pure HTTP + fs; never invokes the agent.
+    if (filesEnabled && durableStore && !stopping) {
+      try {
+        await filesTick({
+          api: apiRequest,
+          store: durableStore,
+          worker: WORKER,
+          workspace: process.env.ORBIT_WORKSPACE_ID || 'default',
+          log: console,
+          reconcileIntervalMs: positiveMs(process.env.ORBIT_BRIDGE_RECONCILE_INTERVAL_MS, 6 * 60 * 60 * 1000),
+        });
+      } catch (error) {
+        // A files-tick failure must never break the action poller.
+        console.error(`files tick: ${error.message}`);
+      }
     }
     if (stopping) break;
     await sleep(backoff);
