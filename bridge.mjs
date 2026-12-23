@@ -814,7 +814,23 @@ function workSessionBlock(state) {
 
 function workPrompt(a, ctx) {
   const state = ctx?.state || null;
-  const mode = state?.work?.mode || a.mode || (a.action === 'work.plan' ? 'plan' : a.action === 'work.explore' ? 'explore' : 'execute');
+  // The action's phase decides PLAN/EXPLORE/EXECUTE. `state.work.mode` is the
+  // session's mode (guided/explore/execute), so using it first sent guided plan
+  // turns the EXECUTE task — the default-execution rule in YOUR TASK — PLAN was
+  // never reached for a guided session. An Explore thread always stays EXPLORE.
+  const sessionMode = state?.work?.mode || '';
+  const actionMode = a.mode || '';
+  const mode = sessionMode === 'explore'
+    ? 'explore'
+    : actionMode === 'explore'
+      ? 'explore'
+      : actionMode === 'execute'
+        ? 'execute'
+        : actionMode === 'plan'
+          ? 'plan'
+          : (sessionMode === 'execute'
+            ? 'execute'
+            : (a.action === 'work.execute' ? 'execute' : a.action === 'work.explore' ? 'explore' : 'plan'));
   const { w, genesis, planBlock } = workSessionBlock(state);
   const dest = deliveryDestination(state);
   const destinationBlock = dest && dest.kind === 'session'
@@ -834,12 +850,15 @@ function workPrompt(a, ctx) {
     ? `\nNOTE: the session context could not be loaded (${ctx.error}). You are seeing only this action. If you need the earlier thread, say so in your reply and set state to "awaiting_feedback" — do not guess and do not pretend to remember.\n`
     : '';
 
+  // K08: default ordinary execution. Absence of skill/deliverTo is the default
+  // path — the agent runs with its normal capabilities and produces no Artifact.
+  const defaultExecutionRule = 'Use the agent\'s normal capabilities unless the request genuinely calls for a specialized workflow. Omit `skill` and `deliverTo` for ordinary operational work: the plan will execute with the agent\'s default capabilities and produce no Orbit Artifact. Set `skill` only when the deliverable needs an installed authoring workflow (a new article → `article-writer`; an editorial review → `blog-critic`) and `deliverTo` only when the result is a collaborative document (`{kind:\'artifact\',mode:\'new\'}` or an existing artifact). Never attach a writing skill or an Artifact to infrastructure, operations, research, or submission tasks.';
   const task = mode === 'plan'
     ? `YOUR TASK — PLAN
-This session starts from the genesis above. Investigate before you plan: use your own tools to check whether it is still worth doing and what is missing, rather than paraphrasing the source into a checklist. Answer the person's actual question, then propose 2-5 concrete steps. Do not start external actions.`
+This session starts from the genesis above. Investigate before you plan: use your own tools to check whether it is still worth doing and what is missing, rather than paraphrasing the source into a checklist. Answer the person's actual question, then propose 2-5 concrete steps. Do not start external actions. ${defaultExecutionRule}`
     : mode === 'explore'
       ? `YOUR TASK — EXPLORE
-Think alongside the person. Respond to what they actually said in the conversation above, build on what is already settled, and say something they did not already know. Do not restate the brief. No external actions. If the person asks for the document itself, hand it over in this turn with the artifact field below — a draft inside the workspace is not an external action. When there is enough material for a deliverable, or the person asks you for a plan ("propose the plan", "return it in the plan field"), propose it in the \`plan\` field (goal, rationale, optional installed skill, 2-4 steps) — a plan written only in the reply prose with plan:null is a failed turn and leaves the plan card unrendered.`
+Think alongside the person. Respond to what they actually said in the conversation above, build on what is already settled, and say something they did not already know. Do not restate the brief. No external actions. If the person asks for the document itself, hand it over in this turn with the artifact field below — a draft inside the workspace is not an external action. When there is enough material for a deliverable, or the person asks you for a plan ("propose the plan", "return it in the plan field"), propose it in the \`plan\` field (goal, rationale, optional installed skill, 2-4 steps) — a plan written only in the reply prose with plan:null is a failed turn and leaves the plan card unrendered. ${defaultExecutionRule}`
       : `YOUR TASK — EXECUTE
 Do the work in this session now, and use the conversation above: the person's words, your own earlier replies, and the accepted plan are all context you already have. Never ask the person to repeat something that appears above. If something above answers their question, use it.`;
 
