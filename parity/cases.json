@@ -3,7 +3,7 @@
   "source": {
     "repo": "kenmazaika/orbit-bridge",
     "path": "agent-payload.mjs",
-    "blobSha1": "691150c4623966b28bca2d7436990819d5ead746"
+    "blobSha1": "1dc1976a910eccebadfc69c297a22c43e60e1692"
   },
   "generatedBy": "scripts/export-parity-cases.mjs",
   "note": "The parser in this corpus is authoritative. Vendored byte-for-byte by the hosted edition; regenerate and copy after ANY change to agent-payload.mjs.",
@@ -339,6 +339,68 @@
         "unreadable": true,
         "runtimeError": true,
         "reason": "runtime error (JSON without a readable reply (274 chars))"
+      }
+    },
+    {
+      "name": "inline:plan-items-sanitized",
+      "input": "{\"reply\":\"Planned.\",\"plan\":{\"goal\":\"Approve the batch\",\"steps\":[],\"items\":[{\"id\":\"B1-01\",\"label\":\"Fix one\",\"disposition\":\"included\"},{\"id\":\"B1-02\",\"label\":\"Hold two\",\"disposition\":\"conditional\",\"requires\":[\"B1-01\"],\"status\":\"PENDING\"},{\"id\":\"\",\"label\":\"no id\"},{\"id\":\"B1-04\",\"label\":\"unknown status\",\"status\":\"in-progress\"},\"junk\"]}}",
+      "expected": {
+        "reply": "Planned.",
+        "plan": {
+          "goal": "Approve the batch",
+          "steps": [],
+          "items": [
+            {
+              "id": "B1-01",
+              "label": "Fix one",
+              "disposition": "included"
+            },
+            {
+              "id": "B1-02",
+              "label": "Hold two",
+              "disposition": "conditional",
+              "requires": [
+                "B1-01"
+              ],
+              "status": "pending"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "inline:result-items-sanitized",
+      "input": "{\"reply\":\"Executed the approved items.\",\"result\":{\"summary\":\"Executed\",\"items\":[{\"id\":\"B1-01\",\"status\":\"done\",\"note\":\"wrote the test\"},{\"id\":\"B1-02\",\"status\":\"failed\"},{\"id\":\"B1-04\"},{\"id\":\"B1-05\",\"status\":\"unknown\"}]}}",
+      "expected": {
+        "reply": "Executed the approved items.",
+        "result": {
+          "summary": "Executed",
+          "items": [
+            {
+              "id": "B1-01",
+              "status": "done",
+              "note": "wrote the test"
+            },
+            {
+              "id": "B1-02",
+              "status": "failed"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "inline:plan-items-not-a-list",
+      "input": "{\"reply\":\"Planned.\",\"plan\":{\"goal\":\"g\",\"steps\":[],\"items\":9},\"result\":{\"summary\":\"s\",\"items\":{\"B1\":\"done\"}}}",
+      "expected": {
+        "reply": "Planned.",
+        "plan": {
+          "goal": "g",
+          "steps": []
+        },
+        "result": {
+          "summary": "s"
+        }
       }
     }
   ]

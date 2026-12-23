@@ -68,6 +68,37 @@ const INLINE = {
     final: 'provider failed: 401 api.openai.com/v1/responses cf-ray=abc123',
     payloads: [{ text: 'provider failed: 401 api.openai.com/v1/responses cf-ray=abc123' }],
   }),
+  'plan-items-sanitized': JSON.stringify({
+    reply: 'Planned.',
+    plan: {
+      goal: 'Approve the batch',
+      steps: [],
+      items: [
+        { id: 'B1-01', label: 'Fix one', disposition: 'included' },
+        { id: 'B1-02', label: 'Hold two', disposition: 'conditional', requires: ['B1-01'], status: 'PENDING' },
+        { id: '', label: 'no id' },
+        { id: 'B1-04', label: 'unknown status', status: 'in-progress' },
+        'junk',
+      ],
+    },
+  }),
+  'result-items-sanitized': JSON.stringify({
+    reply: 'Executed the approved items.',
+    result: {
+      summary: 'Executed',
+      items: [
+        { id: 'B1-01', status: 'done', note: 'wrote the test' },
+        { id: 'B1-02', status: 'failed' },
+        { id: 'B1-04' },
+        { id: 'B1-05', status: 'unknown' },
+      ],
+    },
+  }),
+  'plan-items-not-a-list': JSON.stringify({
+    reply: 'Planned.',
+    plan: { goal: 'g', steps: [], items: 9 },
+    result: { summary: 's', items: { B1: 'done' } },
+  }),
 };
 
 const cases = [];

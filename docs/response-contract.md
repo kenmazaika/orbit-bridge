@@ -26,7 +26,7 @@ non-zero exit means the turn failed; an empty `reply` is never a successful turn
 |---|---|---|---|---|
 | 1 | Ordinary prose, top level (`pong`, a sentence) | The prose is the reply. Leading known diagnostic lines are stripped. | 0 | The prose. |
 | 2 | Markdown (headings, lists, code spans/fences) | Markdown is prose; it is preserved byte-for-byte apart from secret redaction. A leading fenced *contract* is parsed as a contract, not prose. | 0 | The Markdown. |
-| 3 | Structured Orbit action result (`{"reply":…,"plan":…,"result":…,"artifact":…,"state":…}`) | The whole contract is the payload. `reply` is forwarded; every understood contract field (`plan`, `result`, `artifact`, `state`, `continue`, …) is preserved. Transport fields are dropped. | 0 | `reply`, with the structured fields applied by the bridge. |
+| 3 | Structured Orbit action result (`{"reply":…,"plan":…,"result":…,"artifact":…,"state":…}`) | The whole contract is the payload. `reply` is forwarded; every understood contract field (`plan`, `result`, `artifact`, `state`, `continue`, …) is preserved. Transport fields are dropped. Optional `plan.items` / `result.items` are filtered to contract-shaped entries (see invariant 7). | 0 | `reply`, with the structured fields applied by the bridge. |
 | 4 | Valid runtime envelope wrapping any of the above | The envelope is unwrapped. Carriers are tried in contract order: top-level `final`, `result.final`, then payload/output records (last record first), then remaining text fields. A carrier is prose when it does not begin with `{`/`[` and has no `"reply":` marker outside code. | 0 | The inner answer/contract, never the envelope. |
 | 5 | Multiple output records | Later stdout objects win over earlier ones; within an envelope, the explicit `final` answer wins over earlier payload records. Progress records are not reported as the answer. | 0 | The final record's answer. |
 | 6 | Partial or malformed structured output | A complete `"reply"` string is recovered even when the object around it is truncated or one brace short. Recovery is marked `recovered:true`; an unterminated reply gets an explicit "cut off mid-message" notice. Machine fields from a malformed object are **not** half-applied. | 0 | The recovered reply plus the notice. |
@@ -49,6 +49,14 @@ non-zero exit means the turn failed; an empty `reply` is never a successful turn
    `recovered:true` (and a truncation notice when the string itself was cut).
 6. **Secrets are redacted** from every reply and every user-facing error line
    (`redactSecrets`). The unredacted raw output is kept local, 0600, for diagnosis only.
+7. **Action items are filtered, never guessed.** Optional `plan.items` and `result.items`
+   keep only entries that are objects with a non-empty string `id`. A present `status`
+   must be one of the contract statuses (`pending`, `active`, `done`, `failed`, `skipped`,
+   `not_run`; case-insensitive, normalized to lowercase) or the entry is dropped.
+   `result.items` must carry a status (the server ledgers them by status); `plan.items`
+   may omit one because a proposed plan's status is server-defaulted from its disposition.
+   A non-list `items` field is removed rather than forwarded. Payloads without `items`
+   pass through unchanged, so old plans and results behave exactly as before.
 
 ## Fixtures
 
@@ -61,7 +69,7 @@ an empty reply and exit 1 — is `fixtures/j3792e17-openclaw-prose-final.json`.
 ## Parity corpus (the wire contract, executable)
 
 [`parity/cases.json`](../parity/cases.json) is the machine-readable form of this document:
-31 cases, each an input plus the exact object `agentPayload()` must return. The corpus pins
+37 cases, each an input plus the exact object `agentPayload()` must return. The corpus pins
 the parser's git blob SHA-1, so editing `agent-payload.mjs` without regenerating it fails
 `tests/parity-corpus.test.mjs`.
 

@@ -33,6 +33,56 @@ const TEXT_CARRIERS = [
   'final', 'finalAssistantRawText', 'finalAssistantVisibleText', 'text', 'message', 'output', 'content',
 ];
 
+/**
+ * Action-item statuses the Orbit contract allows (K04 D3 / K05 `ActionItemStatus`).
+ * `plan.items` and `result.items` are optional and agent-authored, so the parser
+ * reads them defensively: a malformed or future-shaped list is dropped rather than
+ * forwarded, and an unknown status is never guessed. Old payloads without `items`
+ * pass through byte-for-byte.
+ */
+const ACTION_ITEM_STATUSES = new Set(['pending', 'active', 'done', 'failed', 'skipped', 'not_run']);
+
+/**
+ * Filter an optional action-item list.
+ *
+ * Keeps entries that are objects with a non-empty string `id`. A present `status`
+ * must be one of the contract statuses (case-insensitive; normalized to lowercase),
+ * otherwise the entry is dropped. `result.items` must carry a status (the server
+ * ledgers them by status); `plan.items` may omit one because a proposed plan's
+ * status is server-defaulted from the item's disposition. Every other key on a kept
+ * entry survives untouched. Returns `undefined` when the input is not an array so
+ * the caller can remove the unusable field.
+ */
+function sanitizeActionItems(raw, { requireStatus = false } = {}) {
+  if (!Array.isArray(raw)) return undefined;
+  const out = [];
+  for (const entry of raw) {
+    if (!entry || typeof entry !== 'object' || Array.isArray(entry)) continue;
+    const id = typeof entry.id === 'string' ? entry.id.trim() : '';
+    if (!id) continue;
+    let status;
+    if (entry.status !== undefined && entry.status !== null) {
+      if (typeof entry.status !== 'string') continue;
+      status = entry.status.trim().toLowerCase();
+      if (!ACTION_ITEM_STATUSES.has(status)) continue;
+    }
+    if (requireStatus && !status) continue;
+    out.push(status ? { ...entry, id, status } : { ...entry, id });
+  }
+  return out;
+}
+
+/** Sanitize `plan.items` or `result.items` on an object carrier, leaving other fields alone. */
+function sanitizeItemsCarrier(value, requireStatus) {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return value;
+  if (!Object.prototype.hasOwnProperty.call(value, 'items')) return value;
+  const items = sanitizeActionItems(value.items, { requireStatus });
+  const copy = { ...value };
+  if (items === undefined) delete copy.items;
+  else copy.items = items;
+  return copy;
+}
+
 /** How much human-facing reply we will post. The raw output is kept on disk. */
 export const MAX_REPLY_CHARS = 60_000;
 
@@ -508,6 +558,8 @@ export function agentPayload(text) {
       if (key === 'reply') continue;
       if (found[key] !== undefined) clean[key] = found[key];
     }
+    if (clean.plan !== undefined) clean.plan = sanitizeItemsCarrier(clean.plan, false);
+    if (clean.result !== undefined) clean.result = sanitizeItemsCarrier(clean.result, true);
     return capReply(clean);
   }
 

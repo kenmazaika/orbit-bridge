@@ -280,3 +280,96 @@ test('a genuinely truncated contract is still reported as cut off', () => {
   assert.equal(out.recovered, true);
   assert.equal(out.reply, 'Half a sentence that just stops\n\n_[The agent\'s reply was cut off mid-message.]_');
 });
+
+// K04 D3 / K05 ActionItem contract: `plan.items` and `result.items` are optional and
+// agent-authored. The parser forwards what matches the contract and drops what does
+// not, so a new agent against an old bridge or an old agent against a new prompt never
+// breaks a turn or forwards a guessed status.
+test('a payload without plan.items or result.items passes through unchanged', () => {
+  const plan = { goal: 'g', rationale: 'r', steps: [{ title: 's', detail: 'd', status: 'pending' }] };
+  const result = { summary: 'done', verified: ['v'], links: [] };
+  const out = agentPayload(JSON.stringify({ reply: 'Ready.', plan, result, state: 'awaiting_feedback' }));
+  assert.equal(out.reply, 'Ready.');
+  assert.deepEqual(out.plan, plan);
+  assert.deepEqual(out.result, result);
+  assert.equal(out.state, 'awaiting_feedback');
+});
+
+test('plan.items keeps valid contract items and drops malformed rows', () => {
+  const out = agentPayload(JSON.stringify({
+    reply: 'Planned.',
+    plan: {
+      goal: 'Approve the batch',
+      steps: [],
+      items: [
+        { id: 'B1-01', label: 'Fix one', disposition: 'included' },
+        { id: 'B1-02', label: 'Hold two', disposition: 'conditional', requires: ['B1-01'], status: 'PENDING' },
+        { id: 'B1-03', label: 'Skip three', disposition: 'excluded' },
+        { id: '', label: 'no id' },
+        { label: 'no id at all' },
+        { id: 'B1-04', label: 'unknown status', status: 'in-progress' },
+        { id: 'B1-05', label: 'non-string status', status: 7 },
+        { id: 42, label: 'numeric id' },
+        'junk',
+        null,
+        ['B1-06'],
+      ],
+    },
+  }));
+  assert.equal(out.plan.goal, 'Approve the batch');
+  assert.deepEqual(out.plan.items, [
+    { id: 'B1-01', label: 'Fix one', disposition: 'included' },
+    { id: 'B1-02', label: 'Hold two', disposition: 'conditional', requires: ['B1-01'], status: 'pending' },
+    { id: 'B1-03', label: 'Skip three', disposition: 'excluded' },
+  ]);
+});
+
+test('result.items requires a contract status and keeps note and other fields', () => {
+  const out = agentPayload(JSON.stringify({
+    reply: 'Executed the approved items.',
+    result: {
+      summary: 'Executed',
+      verified: ['tests'],
+      links: [],
+      items: [
+        { id: 'B1-01', status: 'done', note: 'wrote the test' },
+        { id: 'B1-02', status: 'FAILED' },
+        { id: 'B1-03', status: 'skipped' },
+        { id: 'B1-04' },
+        { id: 'B1-05', status: 'unknown' },
+        { status: 'done' },
+        'junk',
+      ],
+    },
+  }));
+  assert.equal(out.reply, 'Executed the approved items.');
+  assert.equal(out.result.summary, 'Executed');
+  assert.deepEqual(out.result.items, [
+    { id: 'B1-01', status: 'done', note: 'wrote the test' },
+    { id: 'B1-02', status: 'failed' },
+    { id: 'B1-03', status: 'skipped' },
+  ]);
+});
+
+test('a non-list items field is removed rather than forwarded', () => {
+  const out = agentPayload(JSON.stringify({
+    reply: 'Planned.',
+    plan: { goal: 'g', steps: [], items: 9 },
+    result: { summary: 's', items: { B1: 'done' } },
+    state: 'awaiting_direction',
+  }));
+  assert.equal(out.plan.goal, 'g');
+  assert.equal('items' in out.plan, false);
+  assert.equal(out.result.summary, 's');
+  assert.equal('items' in out.result, false);
+});
+
+test('empty or null items and a null result never throw', () => {
+  const out = agentPayload(JSON.stringify({ reply: 'ok', plan: { goal: 'g', items: null }, result: null }));
+  assert.equal(out.plan.goal, 'g');
+  assert.equal('items' in out.plan, false);
+  assert.equal(out.result, null);
+  const empty = agentPayload(JSON.stringify({ reply: 'ok', plan: { goal: 'g', items: [] }, result: { items: [] } }));
+  assert.deepEqual(empty.plan.items, []);
+  assert.deepEqual(empty.result.items, []);
+});
