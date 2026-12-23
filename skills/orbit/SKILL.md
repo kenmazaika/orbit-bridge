@@ -1,10 +1,10 @@
 ---
 name: orbit
 description: Deliver to Orbit: Files, Inbox, Work, Artifacts, Feed.
-version: 2.0.0
+version: 2.1.0
 metadata:
   orbit:
-    version: 2.0.0
+    version: 2.1.0
     guidance: true
     surfaces: [Inbox, Work, Files, Artifacts, Feed]
 ---
@@ -179,6 +179,12 @@ Files and one completion notice in Inbox.
   supporting material lives, whether there is a decision (and links to the Inbox items), and
   caveats or limits. Do not create a document merely to satisfy a template: a sprint with one
   report may hold just the report and `00-START-HERE.md`.
+- **A document's own links must work in Orbit.** The Files viewer serves a document at
+  `/files/<file_id>/view`, so a relative Markdown link such as `[Report](Report.md)` resolves
+  against that route and is dead. Link each entry to the file's Orbit URL
+  (`<base>/files/<file_id>/view`, with `<base>` from `orbit status`), or keep the ordered
+  reading list as plain file names and let the completion item's `--ref` links carry the
+  navigation — the refs are what the product renders as links.
 - **One Inbox completion item:** `--type message --kind sprint-completion`, with
   `--primary-ref file:file_…="Open 00-START-HERE.md"`, the folder and at most two or three key
   reports as secondary refs. The body is short — what happened, why it matters, whether the

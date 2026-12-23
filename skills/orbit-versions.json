@@ -6,6 +6,11 @@
       "version": null,
       "contentHash": "sha256:14a62bca4eae90728824cff28346c5fb05fbd31c9849dec6b8ac8c0725d2a707",
       "note": "unversioned skill shipped up to orbit-bridge master d277b3b"
+    },
+    {
+      "version": "2.0.0",
+      "contentHash": "sha256:66954242626769cdff8584d7c54d2d80b7a1be72d12eac8993968657c6ac2088",
+      "note": "K13 canonical guidance v2 (Kongming Lantern); superseded by 2.1.0 for the link guidance in sprint delivery (K19/K18-D4)"
     }
   ]
 }

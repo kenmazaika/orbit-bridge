@@ -50,7 +50,7 @@ function installCopy(root, { edit = false, source = SHIPPED } = {}) {
 
 test('the shipped guidance is versioned and hashed like every skill package', () => {
   const s = shipped();
-  assert.equal(s.version, '2.0.0');
+  assert.equal(s.version, '2.1.0');
   assert.match(s.contentHash, /^sha256:[0-9a-f]{64}$/);
   const previous = previousHashes();
   assert.ok(previous.length >= 1, 'orbit-versions.json must list the previously shipped hash');
@@ -87,7 +87,7 @@ test('plan reports absent, current, refreshable and edited copies', () => {
   let current = plan({ env, home });
   const entry = current.entries.find((e) => e.root === hermesRoot);
   assert.equal(entry.state, 'current');
-  assert.equal(entry.version, '2.0.0');
+  assert.equal(entry.version, '2.1.0');
 
   // an unmodified older copy recorded by a marker is refreshable
   const olderHome = tempHome();
@@ -123,7 +123,7 @@ test('apply refreshes an unmodified copy, writes the marker, and is a no-op when
   const first = apply(plan({ env, home }));
   const refreshed = first.find((r) => r.action === 'refreshed');
   assert.ok(refreshed, 'an unmodified older copy must be refreshed');
-  assert.match(refreshed.message, /guidance updated v1\.9\.0 -> v2\.0\.0/);
+  assert.match(refreshed.message, /guidance updated v1\.9\.0 -> v2\.1\.0/);
   assert.equal(readFileSync(join(dir, 'SKILL.md'), 'utf8'), readFileSync(join(SHIPPED, 'SKILL.md'), 'utf8'));
   assert.equal(readFileSync(join(dir, 'references', 'scenarios.md'), 'utf8'),
     readFileSync(join(SHIPPED, 'references', 'scenarios.md'), 'utf8'));
@@ -144,7 +144,7 @@ test('apply keeps a locally edited copy and says how to update it', () => {
   const kept = apply(plan({ env, home }));
   const result = kept.find((r) => r.root === root);
   assert.equal(result.action, 'kept');
-  assert.match(result.message, /guidance kept \(v2\.0\.0 available: run \.\/upgrade\.sh --guidance to review\)/);
+  assert.match(result.message, /guidance kept \(v2\.1\.0 available: run \.\/upgrade\.sh --guidance to review\)/);
   assert.equal(readFileSync(join(dir, 'SKILL.md'), 'utf8'), edited, 'the local edit survives');
 
   // --guidance --yes is the explicit override
@@ -186,14 +186,14 @@ test('mark records whatever copy is installed, and the CLI reports it', () => {
   const out = execFileSync(process.execPath, [join(REPO, 'scripts', 'orbit-guidance.mjs'), 'mark'], {
     encoding: 'utf8', env: { ...CLEAN_ENV, HOME: home },
   });
-  assert.match(out, /guidance marker: .*\(orbit 2\.0\.0\)/);
+  assert.match(out, /guidance marker: .*\(orbit 2\.1\.0\)/);
   assert.equal(readMarker(root).contentHash, shipped().contentHash);
 
   const status = execFileSync(process.execPath, [join(REPO, 'scripts', 'orbit-guidance.mjs'), 'status', '--json'], {
     encoding: 'utf8', env: { ...CLEAN_ENV, HOME: home },
   });
   const parsed = JSON.parse(status);
-  assert.equal(parsed.shipped.version, '2.0.0');
+  assert.equal(parsed.shipped.version, '2.1.0');
   assert.equal(parsed.installed[0].state, 'current');
 });
 
@@ -211,17 +211,17 @@ test('upgrade.sh --guidance refreshes an old install, keeps an edited one, and i
   });
 
   const updated = run(['--guidance']);
-  assert.match(updated, /guidance updated v1\.9\.0 -> v2\.0\.0/);
+  assert.match(updated, /guidance updated v1\.9\.0 -> v2\.1\.0/);
   assert.equal(readFileSync(join(dir, 'SKILL.md'), 'utf8'), readFileSync(join(SHIPPED, 'SKILL.md'), 'utf8'));
 
   const again = run(['--guidance']);
-  assert.match(again, /current \(v2\.0\.0/);
+  assert.match(again, /current \(v2\.1\.0/);
   assert.equal(readFileSync(join(dir, 'SKILL.md'), 'utf8'), readFileSync(join(SHIPPED, 'SKILL.md'), 'utf8'));
 
   // Now make the installed copy a local edit: --guidance keeps it and reports the version.
   writeFileSync(join(dir, 'SKILL.md'), `${oldText}\nANOTHER LOCAL EDIT\n`);
   const kept = run(['--guidance']);
-  assert.match(kept, /guidance kept \(v2\.0\.0 available: run \.\/upgrade\.sh --guidance to review\)/);
+  assert.match(kept, /guidance kept \(v2\.1\.0 available: run \.\/upgrade\.sh --guidance to review\)/);
   assert.match(readFileSync(join(dir, 'SKILL.md'), 'utf8'), /ANOTHER LOCAL EDIT/);
 });
 
@@ -231,7 +231,7 @@ test('statusText names what a person would see without touching anything', () =>
   installCopy(root, { edit: true });
   const lines = statusText({ env: {}, home });
   assert.equal(lines.length, 1);
-  assert.match(lines[0], /local edits kept \(v2\.0\.0.*v2\.0\.0 available/);
+  assert.match(lines[0], /local edits kept \(v2\.1\.0.*v2\.1\.0 available/);
 });
 
 test('the workflow catalog reports the guidance skill instead of skipping it as a workflow', async () => {
@@ -242,7 +242,7 @@ test('the workflow catalog reports the guidance skill instead of skipping it as 
   assert.equal(catalog.skipped.length, 0, 'guidance must not be logged as an invalid workflow');
   assert.equal(catalog.guidance.length, 1);
   assert.equal(catalog.guidance[0].skill, 'orbit');
-  assert.equal(catalog.guidance[0].version, '2.0.0');
+  assert.equal(catalog.guidance[0].version, '2.1.0');
   assert.equal(catalog.guidance[0].contentHash, shipped().contentHash);
 });
 
@@ -253,9 +253,9 @@ test('the bridge logs whether the installed guidance matches the checkout', asyn
   const { guidanceLine } = await import('../bridge.mjs');
   const s = shipped();
   assert.match(guidanceLine([{ skill: 'orbit', version: s.version, contentHash: s.contentHash }]),
-    /orbit guidance: v2\.0\.0 is current/);
+    /orbit guidance: v2\.1\.0 is current/);
   const stale = guidanceLine([{ skill: 'orbit', version: '1.9.0', contentHash: 'sha256:0000' }]);
-  assert.match(stale, /orbit guidance: installed v1\.9\.0 differs from shipped v2\.0\.0/);
+  assert.match(stale, /orbit guidance: installed v1\.9\.0 differs from shipped v2\.1\.0/);
   assert.match(stale, /upgrade\.sh --guidance/);
   assert.equal(guidanceLine([]), null, 'no installed guidance is no line, not a warning');
 });

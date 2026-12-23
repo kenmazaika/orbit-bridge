@@ -319,7 +319,7 @@ installed copy is never overwritten — a local edit belongs to the person who m
 ### The `orbit` guidance skill
 
 `skills/orbit/` is the single canonical source of Orbit's agent guidance — versioned
-(`version: 2.0.0` in its front matter) and shipped here, not served from Orbit. It teaches an
+(`version: 2.1.0` in its front matter) and shipped here, not served from Orbit. It teaches an
 agent which Orbit surface an outcome belongs on (**Files**, **Inbox**, **Work**, **Artifacts**,
 **Feed**, and the agent's own durable storage), default ordinary execution (no skill, no
 Artifact), atomic yesable items and meaningful groupings, the structured delivery contract
