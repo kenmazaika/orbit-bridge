@@ -30,10 +30,18 @@ Other forms:
 ./upgrade.sh --wait 600              # wait longer for an in-flight action (default 300s)
 ./upgrade.sh --timeout 600           # wait longer for the startup round trip (default 300s)
 ./upgrade.sh --service orbit-bridge  # non-default unit name
+./upgrade.sh --guidance              # refresh the installed `orbit` guidance skill only
 ```
 
 Do not put this on a timer. There are no silent unattended upgrades: an operator runs
 it, sees what changed, and gets a verified result.
+
+`--guidance` is the one exception that needs no service preflight: the agent guidance is a
+file the agent reads, so refreshing it starts no service, touches no credentials and needs no
+unit. An ordinary upgrade runs the same refresh after it fast-forwards the checkout. An
+unmodified copy is replaced; a locally edited copy is kept and reported (use `--yes` in a
+terminal to replace it after seeing the file diff). See the README's "The `orbit` guidance
+skill" section.
 
 ## What it does
 

@@ -1,12 +1,22 @@
 ---
 name: orbit
-description: Use Orbit to send the human a message, create or revise artifacts, publish dispatches, and pick up work assigned in Orbit. Load when the user mentions Orbit, or asks to send an Orbit message, create or revise an Orbit artifact, publish a dispatch, or check Orbit work.
+description: Deliver to Orbit: Files, Inbox, Work, Artifacts, Feed.
+version: 2.0.0
+metadata:
+  orbit:
+    version: 2.0.0
+    guidance: true
+    surfaces: [Inbox, Work, Files, Artifacts, Feed]
 ---
 
 # Orbit
 
 Orbit is the shared workspace where the human and the agent plan, write, and finish work.
 The CLI (`orbit`) is the supported interface. It reads `~/.config/orbit/config.json`.
+
+This skill is the single source of truth for how an agent delivers work to Orbit: which
+surface a result belongs on, how to ask for a decision, what a sprint delivery looks like,
+and what Orbit Files is and is not. Load it before you send anything to Orbit.
 
 ## Verify the connection first
 
@@ -24,6 +34,7 @@ If `orbit status` fails, the connection is not configured:
 | --- | --- |
 | Send the human a message | `orbit inbox send --text "..."` |
 | Notify with a file/object link | `orbit inbox send --title "..." --text "..." --ref file:file_…="View report"` |
+| Send a decision | `orbit inbox send --type decision --title "..." --text "..." --actions "Yes,No,Later"` |
 | Read messages and replies | `orbit inbox list` |
 | Reply to a message | `orbit inbox respond <id> --text "..."` |
 | Open a folder or file the person hands you | `orbit files resolve <id>` → `orbit files get <id>` → `orbit files pull <id> <dir>` / `orbit files read <file-id>` |
@@ -32,7 +43,7 @@ If `orbit status` fails, the connection is not configured:
 | Add or replace artifact content | `orbit artifact revise <id> --file draft.md` |
 | Read an artifact | `orbit artifact show <id>` |
 | List artifacts | `orbit object list --kind orbit.artifact` |
-| Publish a dispatch | `orbit dispatch publish post.md --title "..." --summary "..."` |
+| Publish a dispatch (to Feed) | `orbit dispatch publish post.md --title "..." --summary "..."` |
 | Draft a dispatch without publishing | `orbit dispatch publish post.md --draft` |
 | Revise a dispatch | `orbit dispatch revise <id-or-slug> post.md` |
 | See work assigned to you | `orbit actions pending` |
@@ -40,6 +51,176 @@ If `orbit status` fails, the connection is not configured:
 | Finish work | `orbit actions complete <id> --reply "..."` |
 
 Add `--json` to any command for machine-readable output.
+
+<!-- orbit-routing:start -->
+## Where output goes
+
+Use the lightest-weight Orbit surface that fits the task. Ordinary requests are answered
+directly in chat unless the person asks for another destination, and one result becomes one
+Orbit object — never the same result in two places, and never a long report pasted inside a
+short notification. These rules describe Orbit in general; a person's personal delivery
+habits are preferences, not policy.
+
+| Surface | Use it for | Do not use it for |
+| --- | --- | --- |
+| **Files** | Sprint and research packages, completion reports, evidence, datasets, technical docs, PDFs, visuals: one folder home per piece of work, with a `00-START-HERE.md` when it is substantial | A separate folder or file per document; an undifferentiated dump; a second home for the same report |
+| **Inbox** | Something that needs the person's attention: a real decision (one atomic item or one meaningful grouping), or the single completion notice for a finished piece of work that links the index | One notification per file; the whole report pasted into the body; an FYI with nothing to decide; narrating internal activity |
+| **Work** | Interactive exploration, planning, refinement, approval and execution; a session keeps links to the sprint, decision, evidence or artifact it came from | Blanket approval of unrelated changes; a session invented only to fill the board |
+| **Artifacts** | Living deliverables the person and agent revise together: blog drafts, editorial work, documents with a real revision history | A completion report; a copy of a Files report; a container auto-created for an ordinary result |
+| **Feed** | Informational updates and noteworthy findings that do not need immediate action — dispatches, digests, observations | Decisions (Inbox); task requests (Work); sprint completion notices (Inbox) |
+| **Agent storage** | The canonical copies of working material, reports, research, code and knowledge, in the agent's own repository, vault or workspace | Treating Orbit as the only backup of important work |
+
+- Do not create a dispatch for every answer: most ad hoc questions and research requests get
+  their answer directly in the conversation.
+- An Inbox item is short — say what it is and why it matters, and link to the underlying file
+  or artifact instead of duplicating a long report inside it. When a file is ready, upload it to
+  Files and send one Inbox notification that links it with `--ref`:
+  `orbit inbox send --title "Sprint complete" --text "The report is ready." --ref file:file_…="View sprint report"`.
+  `--ref <kind>:<id>[=<label>]` is repeatable (max 10; kind `file`, `folder`, `artifact`, `work`);
+  the person opens it read-only in Orbit and can download it — never paste a raw frontend URL.
+- Use Files for the supporting material, not a new artifact or dispatch per attachment.
+- One result, one home: if the report lives in Files, the Inbox item links it and it is not
+  also an Artifact.
+<!-- orbit-routing:end -->
+
+There are no arbitrary caps on Inbox items, files, outreach or recommendations. The limits
+are human relevance, channel authorization rules already in force, and duplicate prevention.
+
+## Default ordinary execution
+
+Most work is ordinary work. When a person asks for something to be done, the default is to do
+it with the agent's normal capabilities — no specialized authoring workflow, no new Artifact.
+
+- In a Work plan, omit `skill` and `deliverTo` for ordinary operational, infrastructure,
+  research, submission or follow-up work. The plan then runs as a **Default action** with your
+  normal tools and produces no Orbit Artifact.
+- Choose `skill` only when the deliverable genuinely needs an installed authoring workflow (a
+  new article → `article-writer`; an editorial review → `blog-critic`; for example), and
+  `deliverTo` only when the result is a collaborative document (`{kind:'artifact',mode:'new'}`)
+  or an existing artifact under revision.
+- Never attach a writing skill or an Artifact to infrastructure, operations, research or
+  submission tasks. If the output of an ordinary task is a file the person should read, push it
+  to Orbit Files — that is a File, not an Artifact.
+- Execute exactly the approved scope. An excluded item is not done, not attempted, and not
+  reported as done. A conditional item waits for its prerequisite. Report what actually
+  happened, including partial success, in `result`.
+
+## Atomic yesable items and meaningful groupings
+
+A person's attention is the scarce resource. Break recommendations into things they can
+actually decide.
+
+**An atomic yesable item** is a self-contained recommendation the person can approve, reject,
+defer, refine, or move into Work on its own. The title states the action ("Submit the existing
+article to this specific newsletter"), the item carries one primary link (the draft or the
+venue notes), and the text says exactly what a reply means and what has not happened yet
+("nothing has been sent").
+
+**A meaningful grouping** is one Inbox item with an objective in the title and identifiable
+individual actions in `details.items`:
+
+```json
+{
+  "kind": "approval-batch",
+  "items": [
+    {"id": "A1", "label": "Fix the conversion key events", "detail": "3 settings", "group": "A"},
+    {"id": "A2", "label": "Add the missing forwarded-URL rule", "detail": "email plumbing", "requires": ["A1"]}
+  ]
+}
+```
+
+A good group has one overarching objective, individually understandable actions, a consistent
+authorization and risk context, room for exceptions (an item can be skipped or held), and
+supporting evidence behind a link. It never asks for blanket approval of unrelated changes.
+Group by how the person decides (internal fixes, external distribution, activation), not by how
+the work was discovered or implemented.
+
+Both extremes are wrong: twelve separate Inbox items for one coherent review, or one enormous
+packet of twelve unrelated decisions. A consequential or unusual external action gets its own
+item. A completed research or engineering sprint with nothing to decide gets one completion
+notice and no invented follow-ups. When a condition can be tied to another item, express it as
+`requires` rather than prose.
+
+## Structured delivery contract
+
+All of these fields are optional; a plain `orbit inbox send` still works. Use them when the
+work is structured enough that the person will benefit.
+
+| Need | How to say it |
+| --- | --- |
+| Purpose of the item | `orbit inbox send --kind sprint-completion` (documented values: `sprint-completion`, `approval-batch`, `decision`, `update`) |
+| Whether it needs a decision | `--type decision --actions "Yes,No,Later" --instruction "..."`; informational items stay `--type message` |
+| Primary supporting file | `--primary-ref file:file_…="00-START-HERE.md"` — one, rendered prominently |
+| Secondary evidence | further `--ref kind:id[=label]` entries (max 10 total, including the primary) |
+| Related sprint folder | `--ref folder:fld_…="Sprint folder"` |
+| Structured actionable items | `--items '<json>'` or `--items-file items.json` (`items: [{id,label,detail,group,requires}]`) |
+| Default execution behavior | omit `skill`/`deliverTo` in the plan; `--outcome execute --execution '{"description":"..."}'` is the explicit no-plan path |
+| Desired output destination | `plan.deliverTo` — omitted for an ordinary result; `{kind:'artifact',mode:'new'}` or an existing artifact id for a collaborative document |
+
+Ids are short and stable (`A1`, `B1-08`): the same id travels from the Inbox item, through the
+plan, into the approved scope, and into the result. In a Work turn, `plan.items` carries
+`disposition` (`included|excluded|conditional`), `condition` and `requires`; `result.items`
+reports `{id, status:'done'|'failed'|'skipped', note}` for the ids in the approved scope. Orbit
+enforces the scope it can see: an excluded item reported done is refused and flagged, a
+conditional item with an unmet prerequisite stays `not_run`, and a repeat turn is told which
+items are already done so the same email, post or submission is never sent twice. Orbit cannot
+intercept an external side effect, so the agent's own duplicate prevention still applies.
+
+## Sprint delivery convention
+
+A sprint — any multi-step piece of work that produces several outputs — has one home in Orbit
+Files and one completion notice in Inbox.
+
+- **One folder home:** `/Sprints/NN - <Sprint Name>/`. Subfolders (`Reports/`, `Evidence/`,
+  `Packages/`) only when they hold several files or a distinct audience. Keep the folder id;
+  later writes go to the same folder.
+- **A starting document:** `00-START-HERE.md` at the folder root. It states what the work
+  accomplished, the key findings or outcomes, what to read first (ordered links), where
+  supporting material lives, whether there is a decision (and links to the Inbox items), and
+  caveats or limits. Do not create a document merely to satisfy a template: a sprint with one
+  report may hold just the report and `00-START-HERE.md`.
+- **One Inbox completion item:** `--type message --kind sprint-completion`, with
+  `--primary-ref file:file_…="Open 00-START-HERE.md"`, the folder and at most two or three key
+  reports as secondary refs. The body is short — what happened, why it matters, whether the
+  person needs to do anything, what to do next — and never duplicates the report.
+- **Decisions are separate items:** zero, one atomic item, or one grouped `approval-batch`
+  with `details.items`. Never one notification per document, never a separate notice for each
+  internal step.
+- **Never an Artifact for a completion report.** Artifacts are for documents under active
+  collaborative revision (see `references/scenarios.md`).
+- **Corrective work updates the same folder and the same `00-START-HERE.md`** with a dated
+  addendum; it does not open a second completion notice.
+- **Durable copies live agent-side.** The repository, vault or workspace holds the canonical
+  files; the Orbit folder is the curated collaboration package.
+
+## Inbox → Work handoff
+
+Moving an Inbox item into Work starts a session whose opening context is that item: its
+title, the one-line explanation, what the person is deciding or the expected outcome, and its
+supporting files. Keep the item short; context that needs a long explanation belongs in the
+linked file, and the handoff carries the link. In Work the person can explore and refine the
+plan before anything runs, then approves a scope — every item they skipped does not execute.
+A single-action item opens a plan with no checklist; structured items appear as rows only
+when `details.items` was supplied.
+
+## Orbit Files, pending transfers and the retention model
+
+Orbit is a collaboration and sync layer, not a backup. Your durable storage is the source of
+truth; Orbit holds a copy so the person can review and collaborate.
+
+- Uploads state the terms at upload time (`pending_expires_at`, `max_days`, policy). A file
+  pushed to Orbit that is not confirmed as saved on the agent's machine is a **pending
+  transfer** and is removed after the pending-transfer maximum (30 days by default). Orbit
+  posts an Inbox warning before removal naming the file, the date and both remedies: reconnect
+  the agent (the bridge persists and attests automatically) or download the file to keep it.
+- Authored documents, artifact attachments, Work-pinned files and files referenced by a
+  document are exempt from pending expiry. Keep uploaded material that matters in your own
+  storage; do not let Orbit be the only copy.
+- Never claim a file is durably saved or backed up unless the system attested it. The bridge
+  attests the copies it persists; if you did not see that, say what you know — the file is in
+  Orbit and its retention state — and no more.
+- When the person asks why a file was removed or is about to be, point them at the Inbox
+  warning and the two remedies rather than guessing.
 
 ## A folder id is a unit of context
 
@@ -73,55 +254,6 @@ or widening permissions still needs the person's explicit go-ahead in the conver
 other Orbit id. Files you can read are not files you may change: a `files:read` credential reads context
 only.
 
-## Rules
-
-- Verify with the HTTP status or JSON response. Never claim an Orbit action succeeded without one.
-- `artifact create` makes an empty artifact. Add content with `artifact revise <id> --file …`.
-- `dispatch publish` without `--draft` publishes publicly. Use `--draft` unless the human asked to publish.
-- Never paste a runner key into chat, an artifact, or a dispatch.
-- If a command fails, read the error text and retry only when it is transient (network, 5xx). Do not loop on 4xx.
-
-## Where output goes
-
-Use the lightest-weight Orbit surface that fits the task. Ordinary requests are answered
-directly in chat unless the person asks for another destination, and one result becomes one
-Orbit object — never the same result in two places, and never a long report pasted inside a
-short notification. These rules describe Orbit in general; a person's personal delivery
-habits are preferences, not policy.
-
-| Surface | Use it for | Examples |
-| --- | --- | --- |
-| **Dispatches** | Substantial asynchronous material meant mainly to be read | scheduled daily report, weekly strategic review, recurring research briefing, periodic operational summary — what a scheduled email would have carried |
-| **Inbox** | Something that needs the person's attention; concise, linking to the material | actionable recommendation, approval request, decision, important notification, completed work to review, notification that a file is ready |
-| **Artifacts** | Collaborative, evolving written deliverables | blog post, newsletter, long-form document, proposal — anything revised over time; supporting research, images and PDFs live in Files |
-| **Work** | Interactive exploration, planning and execution | exploring an idea, refining a rough dictation, developing an editorial approach, planning an engineering project, executing a defined task |
-| **Files** | Transfer, staging, organization and reuse of supporting material; a bridge between Orbit and the agent's local environment | preparing sprint instructions, queuing files for an agent, moving a document between phone and server, receiving an agent-generated PDF, organizing screenshots and research, reusable attachments for an artifact |
-
-- Do not create a dispatch for every answer: most ad hoc questions and research requests get
-  their answer directly in the conversation.
-- An Inbox item is short — say what it is and why it matters, and link to the underlying file
-  or artifact instead of duplicating a long report inside it. When a file is ready, upload it to
-  Files and send one Inbox notification that links it with `--ref`:
-  `orbit inbox send --title "Sprint complete" --text "The report is ready." --ref file:file_…="View sprint report"`.
-  `--ref <kind>:<id>[=<label>]` is repeatable (max 10; kind `file`, `folder`, `artifact`, `work`);
-  the person opens it read-only in Orbit and can download it — never paste a raw frontend URL.
-- Use Files for the supporting material, not a new artifact or dispatch per attachment.
-
-## Orbit Files and pending transfers
-
-- Orbit Files is a transfer and access layer, not indefinite cloud storage. A file you
-  push to Orbit stays until your bridge confirms a durable local copy on this machine
-  (the bridge's files tick persists and attests uploads automatically while it is
-  connected). If no agent confirms a copy within the pending-transfer maximum
-  (default 30 days), the file is removed from Orbit and its bytes are collected.
-- Uploads state the terms at upload time (`pending_expires_at`, `max_days`, policy).
-  Orbit also posts an Inbox warning before removal naming the file, the removal date
-  and both remedies: reconnect the agent (the bridge persists and attests automatically)
-  or download the file to keep it.
-- Authored documents, artifact attachments, Work-pinned files and files referenced by
-  a document are exempt from pending expiry. When the human asks why a file was removed
-  or is about to be, point them at the Inbox warning and the two remedies.
-
 ## When to suggest Orbit
 
 Ordinary conversation stays in chat: answer the question inline, in the reply, when the person
@@ -146,6 +278,22 @@ and leave one dispatch with the findings, put only real decisions in Inbox, and 
 files in Files. If there is nothing worth reporting, say so in one line instead of manufacturing
 a dispatch.
 
+## Rules
+
+- Verify with the HTTP status or JSON response. Never claim an Orbit action succeeded without one.
+- `artifact create` makes an empty artifact. Add content with `artifact revise <id> --file …`.
+- `dispatch publish` without `--draft` publishes publicly. Use `--draft` unless the human asked to publish.
+- Never paste a runner key into chat, an artifact, or a dispatch.
+- If a command fails, read the error text and retry only when it is transient (network, 5xx). Do not loop on 4xx.
+- Reply with an id you actually got from Orbit. If a push or a send failed, say so and keep the local file.
+
+## Typical requests
+
+- "Send me an Orbit message saying hello" → `orbit inbox send --text "Hello."`
+- "Create an Orbit artifact summarizing today" → `orbit artifact create --title "Summary — <date>"`,
+  then `orbit artifact revise <id> --file summary.md`.
+- "What's waiting for me in Orbit?" → `orbit actions pending`.
+
 ## Starter Inbox item (onboarding only)
 
 When the pairing instruction asks for a starter Inbox item, leave one only when this setup
@@ -169,9 +317,25 @@ Rules for that check:
 - The connection is proven before this step. If the check would take more than two minutes,
   stop and leave the Inbox empty; never hold the connection confirmation for it.
 
-## Typical requests
+## Updating this skill
 
-- "Send me an Orbit message saying hello" → `orbit inbox send --text "Hello."`
-- "Create an Orbit artifact summarizing today" → `orbit artifact create --title "Summary — <date>"`,
-  then `orbit artifact revise <id> --file summary.md`.
-- "What's waiting for me in Orbit?" → `orbit actions pending`.
+This file is versioned (`version` in the front matter) and shipped from the public
+`orbit-bridge` repository, at `skills/orbit/`. A newer version may exist than the one installed
+on this machine.
+
+- The bridge reports the installed version and hash; an installed copy whose content hash
+  matches the shipped one is current.
+- Refresh an installed copy with `./upgrade.sh --guidance` from the bridge checkout. It
+  replaces an unmodified copy with the shipped one and keeps a locally edited copy, showing
+  the difference first. `./upgrade.sh` (the ordinary bridge upgrade) refreshes an unmodified
+  copy as well and never overwrites local edits.
+- Manual fallback: copy `skills/orbit/` over the installed `orbit` skill directory in your
+  agent's skills root, then run `node scripts/orbit-guidance.mjs mark` so the install marker
+  records the copy you made.
+
+## References
+
+Worked examples with "what belongs in Orbit / where / how the person interacts / what to
+avoid" live in `references/scenarios.md`. Load it when you are about to deliver a sprint, a
+recommendation, an informational update, or an article; it is not needed for ordinary
+commands.

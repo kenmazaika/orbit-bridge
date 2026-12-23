@@ -55,6 +55,8 @@ SERVICE="${ORBIT_BRIDGE_SERVICE:-orbit-bridge}"
 REF="${ORBIT_BRIDGE_UPGRADE_REF:-}"
 CHECK=0
 ROLLBACK=0
+GUIDANCE=0
+GUIDANCE_YES=0
 WAIT_SECONDS="${ORBIT_BRIDGE_UPGRADE_WAIT:-300}"
 VERIFY_TIMEOUT="${ORBIT_BRIDGE_VERIFY_TIMEOUT:-300}"
 ENV_FILE="${ORBIT_BRIDGE_ENV:-}"
@@ -64,6 +66,7 @@ usage() {
 Usage: ./upgrade.sh [--check] [--ref <branch|commit>] [--rollback]
                     [--wait <seconds>] [--timeout <seconds>]
                     [--service <name>] [--env <file>]
+                    [--guidance] [--yes]
 
   (no flags)   Fetch the tracked branch, fast-forward, restart the installed
                service in the mode it already uses, and verify the new build with
@@ -78,6 +81,12 @@ Usage: ./upgrade.sh [--check] [--ref <branch|commit>] [--rollback]
 
   --rollback   Return to the commit the last attempted upgrade came from, reinstall,
                and verify it. Refuses if no upgrade state is recorded.
+
+  --guidance   Refresh the installed Orbit agent guidance (the `orbit` skill) only:
+               shows the installed and shipped versions, replaces an unmodified copy,
+               and keeps a locally edited copy unless you confirm. Changes no service.
+
+  --yes        With --guidance: replace even a locally edited copy without asking.
 
   --wait N     Seconds to wait for an in-flight agent turn to finish (default 300).
 
@@ -97,6 +106,8 @@ while [ $# -gt 0 ]; do
   case "$1" in
     --check) CHECK=1 ;;
     --rollback) ROLLBACK=1 ;;
+    --guidance) GUIDANCE=1 ;;
+    --yes) GUIDANCE_YES=1 ;;
     --ref) shift; [ $# -gt 0 ] || { usage >&2; exit 2; }; REF="$1" ;;
     --ref=*) REF="${1#--ref=}" ;;
     --wait) shift; [ $# -gt 0 ] || { usage >&2; exit 2; }; WAIT_SECONDS="$1" ;;
@@ -111,6 +122,27 @@ done
 
 case "$WAIT_SECONDS" in ''|*[!0-9]*) echo "--wait must be a number of seconds" >&2; exit 2 ;; esac
 case "$VERIFY_TIMEOUT" in ''|*[!0-9]*) echo "--timeout must be a number of seconds" >&2; exit 2 ;; esac
+
+# ---- guidance-only mode --------------------------------------------------------
+# The agent guidance is a file the agent reads, not a service: refreshing it needs no
+# systemd unit, no credentials and no restart, so --guidance runs before any of that
+# preflight. It is also what the person runs when the bridge reports its guidance is
+# older than the checkout.
+if [ "$GUIDANCE" = "1" ]; then
+  NODE_G="$(command -v node 2>/dev/null || true)"
+  if [ -z "$NODE_G" ]; then
+    for cand in "$HOME/.local/bin/node" "$HOME/.npm-global/bin/node" /usr/local/bin/node /usr/bin/node \
+        "$HOME"/.nvm/versions/node/*/bin/node "$HOME"/.hermes/tools/node*/bin/node; do
+      [ -x "$cand" ] && { NODE_G="$cand"; break; }
+    done
+  fi
+  [ -n "$NODE_G" ] || { echo "node not found; cannot refresh the Orbit guidance" >&2; exit 1; }
+  [ -f "$DIR/scripts/orbit-guidance.mjs" ] || { echo "$DIR predates the guidance refresh; run ./upgrade.sh first" >&2; exit 1; }
+  if [ "$GUIDANCE_YES" = "1" ]; then
+    exec "$NODE_G" "$DIR/scripts/orbit-guidance.mjs" refresh --guidance --yes
+  fi
+  exec "$NODE_G" "$DIR/scripts/orbit-guidance.mjs" refresh --guidance
+fi
 
 say()  { printf '%s\n' "$*"; }
 warn() { printf 'warning: %s\n' "$*" >&2; }
@@ -450,6 +482,10 @@ if [ "$CHECK" = "1" ]; then
   else
     say "  action      idle"
   fi
+  if [ -f "$DIR/scripts/orbit-guidance.mjs" ]; then
+    say "  guidance"
+    while IFS= read -r gline; do say "  $gline"; done < <("$NODE_BIN" "$DIR/scripts/orbit-guidance.mjs" status 2>/dev/null || true)
+  fi
   say ""
   say "No files or services were changed (the remote refs were fetched to compare)."
   exit 0
@@ -495,6 +531,18 @@ if [ "$TARGET_HAS_STATUS" = "1" ]; then
   say "  new build   ${NEW_VERSION_LINE:-unknown}"
 else
   say "  new build   version $NEW_VERSION (this build predates runtime version reporting)"
+fi
+
+# ---- refresh the installed agent guidance -----------------------------------
+# The `orbit` skill on this machine is the agent's copy of Orbit's delivery guidance; the
+# checkout ships the current one. Refresh an unmodified copy, keep a locally edited copy
+# and say so. A failure here is reported, never fatal: the bridge upgrade itself is
+# unaffected and `./upgrade.sh --guidance` re-runs this step alone.
+if [ -f "$DIR/scripts/orbit-guidance.mjs" ]; then
+  step "Refreshing installed agent guidance"
+  if ! "$NODE_BIN" "$DIR/scripts/orbit-guidance.mjs" refresh; then
+    warn "the agent guidance was not refreshed (the bridge upgrade is unaffected; run ./upgrade.sh --guidance)"
+  fi
 fi
 
 # ---- preserve configuration across the reinstall ----------------------------

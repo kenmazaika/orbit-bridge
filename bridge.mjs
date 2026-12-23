@@ -14,6 +14,7 @@ import { homedir, tmpdir } from 'node:os';
 import { join, resolve, isAbsolute, sep, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { discoverWorkflows } from './scripts/orbit-workflow-catalog.mjs';
+import { shipped as shippedGuidance } from './scripts/orbit-guidance.mjs';
 import { agentPayload, redactSecrets, saveRawOutput } from './agent-payload.mjs';
 import {
   deadlineGuard, deliverResult, flushResultOutbox, httpFailure, positiveMs, reportActionFailure,
@@ -332,6 +333,27 @@ async function apiRequest(path, { method = 'GET', body, timeoutMs, signal, raw, 
  * breakage, went hunting for a cause, and edited the unit's environment to repair something that
  * was already fine. Name the places that were searched, and say what makes the result non-empty.
  */
+/**
+ * One line about the installed agent guidance, when there is one.
+ *
+ * The `orbit` skill is the canonical source of Orbit's delivery guidance and it lives on
+ * this machine, not on a server. The bridge is the process that runs here every day, so it
+ * is the right place to notice that the installed copy is no longer what the checkout
+ * ships: the person can refresh it with `./upgrade.sh --guidance`. Nothing is pushed or
+ * rewritten here.
+ */
+export function guidanceLine(installed = []) {
+  const g = (Array.isArray(installed) ? installed : []).find((e) => e && e.skill === 'orbit');
+  if (!g) return null;
+  const target = shippedGuidance();
+  if (!target.contentHash) return null;
+  if (g.contentHash === target.contentHash) {
+    return `orbit guidance: v${g.version || target.version} is current`;
+  }
+  return `orbit guidance: installed v${g.version || 'unversioned'} differs from shipped v${target.version}`
+    + ' — run ./upgrade.sh --guidance in the bridge checkout to refresh it';
+}
+
 export function noSkillsLine(roots = []) {
   const paths = roots.map((r) => r.path).filter(Boolean);
   return 'orbit workflows: no skills installed yet'
@@ -365,6 +387,8 @@ async function syncWorkflowCatalog() {
     catalogSynced = true;
     workflowCount = catalog.workflows.length;
     console.log(`orbit workflows: synced ${catalog.workflows.length} (deactivated ${r.deactivated || 0})`);
+    const guidance = guidanceLine(catalog.guidance);
+    if (guidance) console.log(guidance);
     if (catalog.skipped.length) {
       console.error(`orbit workflows: skipped ${catalog.skipped.length} (${catalog.skipped.map((s) => `${s.skill}:${s.reason}`).join(', ')})`);
     }

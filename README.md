@@ -316,17 +316,38 @@ own skill root (`$HERMES_HOME/skills` or `$OPENCLAW_WORKSPACE/skills`) and then 
 that runtime's schedule. You do not copy them by hand for that path, and an existing
 installed copy is never overwritten — a local edit belongs to the person who made it.
 
-`skills/orbit/SKILL.md` is the canonical delivery-routing guide: it teaches an agent which
-Orbit surface an outcome belongs on — **Dispatches** (substantial async reading), **Inbox**
-(needs attention; concise, links to the material), **Artifacts** (evolving documents), **Work**
-(exploration, plans, execution) and **Files** (transfer, staging, reuse) — under the rule that
-the lightest mechanism wins, ordinary requests stay in chat, and one result becomes one object.
-The same wording is mirrored in `orbit --help` / `orbit-cli/README.md` and in core
-`docs/agent-routing.md`. Because an installed copy is never overwritten, updating it means
-replacing the directory explicitly:
+### The `orbit` guidance skill
+
+`skills/orbit/` is the single canonical source of Orbit's agent guidance — versioned
+(`version: 2.0.0` in its front matter) and shipped here, not served from Orbit. It teaches an
+agent which Orbit surface an outcome belongs on (**Files**, **Inbox**, **Work**, **Artifacts**,
+**Feed**, and the agent's own durable storage), default ordinary execution (no skill, no
+Artifact), atomic yesable items and meaningful groupings, the structured delivery contract
+(`--kind`, `--primary-ref`, `--items`), the sprint delivery convention (`00-START-HERE.md`, one
+Inbox completion notice, never a report Artifact) and the Files retention model. Worked
+delivery examples live in `skills/orbit/references/scenarios.md`.
+
+The routing block in that file (between `<!-- orbit-routing:start -->` and
+`<!-- orbit-routing:end -->`) is mirrored verbatim in `orbit --help`, `orbit-cli/README.md` and
+core `docs/agent-routing.md`; the hosted parity script fails when a mirror drifts.
+
+Onboarding writes an install marker (`.orbit-skill.json` in the agent's skills root, next to
+the skill directory) recording the version and content hash it installed. That marker is what
+lets an existing agent receive an update without rebuilding anything:
 
 ```bash
-rm -rf "$DEST/orbit" && cp -r skills/orbit "$DEST/"   # then restart the bridge
+./upgrade.sh --guidance            # show installed vs shipped, refresh an unmodified copy
+./upgrade.sh --guidance --yes      # also replace a locally edited copy
+```
+
+A copy whose hash matches the shipped one is current; a copy whose hash matches the marker or
+a previous release listed in `skills/orbit-versions.json` is unmodified and gets refreshed; any
+other hash is a local edit and is kept, with the version that is available printed. `./upgrade.sh`
+runs the same refresh as part of an ordinary upgrade, and the bridge's workflow-catalog sync
+prints one line when the installed copy differs from the checkout's. Manual fallback:
+
+```bash
+rm -rf "$DEST/orbit" && cp -r skills/orbit "$DEST/" && node scripts/orbit-guidance.mjs mark
 ```
 
 To install any skill from the bundle yourself, copy it into your agent's skill directory,
@@ -383,7 +404,12 @@ pulls over local changes.
 ./upgrade.sh --check              # what is installed, what is available, is an action running
 ./upgrade.sh --rollback           # return to the build the last upgrade came from, and verify it
 ./upgrade.sh --ref origin/v0.3.0  # pin a release instead of the branch's upstream
+./upgrade.sh --guidance           # refresh the installed `orbit` guidance skill only
 ```
+
+`upgrade.sh` also refreshes the installed `orbit` guidance skill (see
+[The `orbit` guidance skill](#the-orbit-guidance-skill)): an unmodified copy is replaced, a
+locally edited copy is kept and reported. `--guidance` does only that, with no service restart.
 
 The first hop needs one `git pull` to obtain `upgrade.sh` if your checkout predates it:
 

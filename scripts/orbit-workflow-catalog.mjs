@@ -171,6 +171,19 @@ export function readSkillWorkflow(skillDir) {
   const description = String(fm.description || '').trim();
   const orbit = fm?.metadata?.orbit;
   if (!orbit || typeof orbit !== 'object') return { ok: false, reason: 'no_orbit_metadata', name, dir: skillDir };
+  // A guidance skill (the canonical `orbit` skill) declares itself in metadata.orbit but is
+  // not a workflow: it has no picker entry and must not be reported as a skipped workflow.
+  if (String(orbit.guidance) === 'true') {
+    return {
+      ok: false,
+      reason: 'guidance',
+      name,
+      dir: skillDir,
+      version: readSkillVersion(fm),
+      contentHash: readSkillContentHash(skillDir),
+      path: file,
+    };
+  }
 
   const workflow = String(orbit.workflow || '').trim().toLowerCase();
   if (!workflow) return { ok: false, reason: 'no_workflow', name, dir: skillDir };
@@ -207,6 +220,7 @@ export function readSkillWorkflow(skillDir) {
 export function discoverWorkflows(dirs = defaultDirs()) {
   const seen = new Set();
   const workflows = [];
+  const guidance = [];
   const skipped = [];
   const roots = [];
 
@@ -228,7 +242,16 @@ export function discoverWorkflows(dirs = defaultDirs()) {
       }
       const r = readSkillWorkflow(dir);
       if (!r.ok) {
-        if (r.reason.startsWith('invalid_') || r.reason === 'no_workflow') {
+        if (r.reason === 'guidance') {
+          // Installed agent guidance, reported with its version and hash so a caller can
+          // say whether this machine's copy matches what the checkout ships.
+          guidance.push({
+            skill: r.name || entry,
+            version: r.version || null,
+            contentHash: r.contentHash || null,
+            path: r.path,
+          });
+        } else if (r.reason.startsWith('invalid_') || r.reason === 'no_workflow') {
           skipped.push({ dir: r.dir, skill: r.name || entry, reason: r.reason });
         }
         continue;
@@ -250,7 +273,8 @@ export function discoverWorkflows(dirs = defaultDirs()) {
   }
 
   workflows.sort((a, b) => a.label.localeCompare(b.label));
-  return { workflows, skipped, roots };
+  guidance.sort((a, b) => a.skill.localeCompare(b.skill));
+  return { workflows, guidance, skipped, roots };
 }
 
 function parseArgs(argv) {
@@ -272,6 +296,9 @@ if (import.meta.url === `file://${process.argv[1]}`) {
     console.log(`Orbit workflows: ${catalog.workflows.length}`);
     for (const w of catalog.workflows) {
       console.log(`  ${w.workflow.padEnd(8)} ${String(w.resultKind).padEnd(11)} ${w.skill.padEnd(22)} ${w.label}`);
+    }
+    for (const g of catalog.guidance) {
+      console.log(`Orbit guidance: ${g.skill} v${g.version || 'unversioned'} (${g.contentHash || 'unknown hash'})`);
     }
     const missing = catalog.roots.filter((r) => !r.ok).map((r) => r.path);
     if (missing.length) console.log(`Not found (fine if this agent has none): ${missing.join(', ')}`);

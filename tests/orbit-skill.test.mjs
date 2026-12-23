@@ -1,12 +1,83 @@
-// The foundational orbit skill is installed for every agent. When the pairing instruction asks
-// for a starter Inbox item, the skill has to teach the same three outcomes the instruction does:
-// A (actionable finding), B (needs investigation, not established), C (nothing -> empty Inbox).
-// This guards against the skill drifting back into "always leave a starter item".
+// The orbit skill is the single canonical source of Orbit's agent guidance: where output
+// goes, default execution, atomic yesable items and groupings, the structured delivery
+// contract, the sprint delivery convention, and the Files retention model. Every other copy
+// (core docs, CLI README, CLI help) mirrors it and is checked by the hosted parity script.
+//
+// This suite pins what the skill must keep: a versioned front matter, the required sections,
+// the eight delivery scenarios, the routing block, the older guarantees (folder-id handoff,
+// starter Inbox outcomes), and that the shared file carries no credentials or personal paths.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 
 const skill = readFileSync(new URL('../skills/orbit/SKILL.md', import.meta.url), 'utf8');
+const scenarios = readFileSync(new URL('../skills/orbit/references/scenarios.md', import.meta.url), 'utf8');
+
+test('the orbit skill is versioned and carries a short trigger description', () => {
+  const fm = skill.match(/^---\r?\n([\s\S]*?)\r?\n---/);
+  assert.ok(fm, 'SKILL.md must start with front matter');
+  const desc = (fm[1].match(/^description:\s*(.+)$/m) || [])[1] || '';
+  assert.ok(desc.trim().length > 0 && desc.trim().length <= 60,
+    `description must be <= 60 chars for the skill index (got ${desc.trim().length})`);
+  assert.match(desc, /Orbit/i, 'the description has to name Orbit so the skill is discoverable');
+  assert.match(fm[1], /^version:\s*2\.\d+\.\d+\s*$/m, 'top-level version is the package version');
+  assert.match(fm[1], /^\s+version:\s*2\.\d+\.\d+\s*$/m, 'metadata.orbit.version mirrors it');
+  assert.match(fm[1], /guidance:\s*true/,
+    'a guidance skill declares itself so the workflow catalog does not treat it as a workflow');
+});
+
+test('the orbit skill carries every required section', () => {
+  for (const heading of [
+    '## Verify the connection first',
+    '## Where output goes',
+    '## Default ordinary execution',
+    '## Atomic yesable items and meaningful groupings',
+    '## Structured delivery contract',
+    '## Sprint delivery convention',
+    '## Inbox → Work handoff',
+    '## Orbit Files, pending transfers and the retention model',
+    '## A folder id is a unit of context',
+    '## Updating this skill',
+    '## References',
+  ]) {
+    assert.ok(skill.includes(heading), `SKILL.md must have the section "${heading}"`);
+  }
+});
+
+test('the routing block is delimited for the cross-repo mirror check', () => {
+  assert.ok(skill.includes('<!-- orbit-routing:start -->') && skill.includes('<!-- orbit-routing:end -->'),
+    'the canonical routing block must carry its start/end markers so parity can compare it verbatim');
+  for (const surface of ['**Files**', '**Inbox**', '**Work**', '**Artifacts**', '**Feed**', '**Agent storage**']) {
+    assert.ok(skill.includes(surface), `routing table names ${surface}`);
+  }
+  assert.match(skill, /Use the lightest-weight Orbit surface that fits the task/);
+  assert.match(skill, /answered\s+directly in chat/);
+  assert.match(skill, /one result becomes one\s+Orbit object/);
+  assert.match(skill, /personal delivery\s+habits are preferences, not policy/);
+  assert.match(skill, /Do not create a dispatch for every answer/);
+  assert.match(skill, /One result, one home/);
+  assert.ok(!skill.includes('**Dispatches**'), 'the surface is Feed; a dispatch is its object, not a surface');
+});
+
+test('the skill teaches the delivery principles the sprint settled on', () => {
+  assert.match(skill, /Default action/, 'ordinary execution is the named default');
+  assert.match(skill, /omit `skill` and `deliverTo`/);
+  assert.match(skill, /Never attach a writing skill or an Artifact to infrastructure, operations, research or\s+submission tasks/);
+  assert.match(skill, /An atomic yesable item/);
+  assert.match(skill, /A meaningful grouping/);
+  assert.match(skill, /no arbitrary caps on Inbox items, files, outreach or recommendations/);
+  assert.match(skill, /00-START-HERE\.md/);
+  assert.match(skill, /Never an Artifact for a completion report/);
+  assert.match(skill, /sprint-completion/);
+  assert.match(skill, /--primary-ref/);
+  assert.match(skill, /--kind/);
+  assert.match(skill, /--items-file/);
+  assert.match(skill, /Orbit is a collaboration and sync layer, not a backup/);
+  assert.match(skill, /pending-transfer maximum \(30 days by default\)/);
+  assert.match(skill, /Never claim a file is durably saved/i);
+  assert.match(skill, /upgrade\.sh --guidance/);
+  assert.match(skill, /references\/scenarios\.md/);
+});
 
 test('the orbit skill defines the three starter-Inbox outcomes', () => {
   assert.match(skill, /A — actionable finding/);
@@ -30,7 +101,7 @@ test('the orbit skill keeps ordinary chat inline and suggests Orbit sparingly', 
   assert.match(skill, /Ordinary conversation stays in chat/);
   assert.match(skill, /answer the question inline/i);
   assert.match(skill, /At most one suggestion per conversation/);
-  assert.match(skill, /If they say no,\s*drop it and answer inline/i);
+  assert.match(skill, /If they say no,?\s*drop it and answer inline/i);
   assert.match(skill, /Never move an ordinary reply into Orbit unasked/);
 });
 
@@ -57,22 +128,42 @@ test('the orbit skill teaches the folder-id handoff: resolve, inspect, retrieve,
   assert.match(skill, /Exit codes: `0` ok, `4` conflict, `5` not found/);
 });
 
-test('the orbit skill carries the delivery-routing guide for all five surfaces', () => {
-  // PROMPT §2 (Great Sage G06): the same routing rules must reach every agent surface.
-  assert.match(skill, /## Where output goes/);
-  assert.match(skill, /Use the lightest-weight Orbit surface that fits the task/);
-  assert.match(skill, /answered\s+directly in chat/);
-  assert.match(skill, /one result becomes one\s+Orbit object/);
-  assert.match(skill, /personal delivery\s+habits are preferences, not policy/);
-  for (const surface of ['**Dispatches**', '**Inbox**', '**Artifacts**', '**Work**', '**Files**']) {
-    assert.ok(skill.includes(surface), `routing table names ${surface}`);
+test('the scenario reference has the eight delivery examples with all four answers', () => {
+  const headings = scenarios.split('\n').filter((l) => /^## \d+\. /.test(l));
+  assert.equal(headings.length, 8, `expected 8 scenarios, got ${headings.length}`);
+  for (const name of [
+    'Research sprint', 'Engineering sprint', 'Distribution sprint', 'Blog article',
+    'Single actionable recommendation', 'Informational update',
+    'Completed sprint requiring no decisions', 'Simple ordinary action',
+  ]) {
+    const line = headings.find((h) => h.endsWith(`. ${name}`));
+    assert.ok(line, `scenarios.md must carry the "${name}" scenario as a numbered section`);
   }
-  assert.match(skill, /Substantial asynchronous material meant mainly to be read/);
-  assert.match(skill, /Something that needs the person's attention; concise, linking to the material/);
-  assert.match(skill, /Collaborative, evolving written deliverables/);
-  assert.match(skill, /Interactive exploration, planning and execution/);
-  assert.match(skill, /Transfer, staging, organization and reuse of supporting material/);
-  assert.match(skill, /Do not create a dispatch for every answer/);
-  assert.match(skill, /link to the underlying file\s+or artifact instead of duplicating a long report/);
+  assert.equal((scenarios.match(/\*\*What belongs in Orbit\*\*/g) || []).length, 8);
+  assert.equal((scenarios.match(/\*\*Where\*\*/g) || []).length, 8);
+  assert.equal((scenarios.match(/\*\*How the person interacts\*\*/g) || []).length, 8);
+  assert.equal((scenarios.match(/\*\*Avoid\*\*/g) || []).length, 8);
+  assert.match(scenarios, /An Artifact for the report or the completion report/);
+  assert.match(scenarios, /Sending, posting, submitting or emailing anything without explicit per-action approval/);
+  assert.match(scenarios, /Invented follow-up tasks/);
 });
 
+test('the shared guidance carries no credentials, personal paths, or tenant details', () => {
+  for (const [name, text] of [['SKILL.md', skill], ['references/scenarios.md', scenarios]]) {
+    for (const re of [
+      /\/home\//, /\bKen\b/, /kenmazaika/i, /notesfromtheloop/i, /dropbox-mirror/i,
+      /orbit-objects/, /\/Users\//, /@[A-Za-z0-9-]+\.[A-Za-z]{2,}/,
+      /sk-[A-Za-z0-9]{10,}/, /orb_live_/, /pair_[0-9a-f]{16,}/, /BEGIN [A-Z ]*PRIVATE KEY/,
+      /Authorization: Bearer/i, /ORBIT_ARTIFACT_BRIDGE_TOKEN/,
+      /\.openclaw\/workspace\/Vault/, /01\.03\.11/, /kongming-lantern/i,
+    ]) {
+      assert.ok(!re.test(text), `${name} must not match ${re}`);
+    }
+  }
+});
+
+test('the skill stays loadable in one read; the long material lives in references', () => {
+  const lines = skill.split('\n').length;
+  assert.ok(lines <= 420, `SKILL.md is ${lines} lines; move detail into references/ instead`);
+  assert.ok(scenarios.split('\n').length <= 320, 'scenarios.md should remain a reference, not a manual');
+});
