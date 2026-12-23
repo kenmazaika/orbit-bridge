@@ -806,10 +806,52 @@ function workSessionBlock(state) {
     ? `GENESIS (where this session came from: ${g.type || 'source'})\n${g.title || w.title || ''}${g.url ? `\n${g.url}` : ''}${g.snapshot || g.body ? `\n<<<SOURCE\n${String(g.snapshot || g.body).slice(0, 8000)}\nSOURCE>>>` : ''}\n\n`
     : '';
   const plan = state?.currentPlan;
+  const planItems = Array.isArray(plan?.items) ? plan.items : [];
+  const itemsBlock = planItems.length
+    ? `\nItems (${planItems.length}):\n${planItems.map((it, i) => {
+      const disposition = it.disposition || 'included';
+      const status = it.status || '';
+      const extra = [
+        Array.isArray(it.requires) && it.requires.length ? `requires ${it.requires.join(', ')}` : '',
+        it.condition ? `condition: ${it.condition}` : '',
+      ].filter(Boolean).join('; ');
+      return `${i + 1}. ${it.id} — ${it.label || ''} [${disposition}${status ? `, ${status}` : ''}]${extra ? ` (${extra})` : ''}`;
+    }).join('\n')}`
+    : '';
   const planBlock = plan
-    ? `CURRENT PLAN (revision ${plan.revision || 1}, ${plan.status || 'proposed'})\nGoal: ${plan.goal || '(none)'}\n${(plan.steps || []).map((s, i) => `${i + 1}. [${s.status || 'pending'}] ${s.title || ''}${s.detail ? ` — ${s.detail}` : ''}`).join('\n')}${plan.rationale ? `\nRationale: ${plan.rationale}` : ''}\n\n`
+    ? `CURRENT PLAN (revision ${plan.revision || 1}, ${plan.status || 'proposed'})\nGoal: ${plan.goal || '(none)'}\n${(plan.steps || []).map((s, i) => `${i + 1}. [${s.status || 'pending'}] ${s.title || ''}${s.detail ? ` — ${s.detail}` : ''}`).join('\n')}${itemsBlock}${plan.rationale ? `\nRationale: ${plan.rationale}` : ''}\n\n`
     : '(no plan yet)\n\n';
-  return { w, genesis, planBlock };
+  // Approved scope (K09B): what the person actually authorized, rendered from the
+  // stored accepted_scope so an executing turn cannot mistake the plan's proposal
+  // for its approval. Excluded items never run; conditional items name their gate.
+  const scope = plan?.status === 'accepted' ? (plan.acceptedScope || null) : null;
+  const scopeItems = Array.isArray(scope?.items) && scope.items.length ? scope.items : [];
+  const scopeBlock = scopeItems.length
+    ? `APPROVED SCOPE — execute exactly this; nothing outside it\nCounts: ${scope.counts.total} items · ${scope.counts.included} included · ${scope.counts.excluded} excluded · ${scope.counts.conditional} conditional${scope.counts.blocked ? ` · ${scope.counts.blocked} blocked` : ''}\n${scopeItems.map((it) => {
+      const disposition = it.disposition || 'included';
+      if (disposition === 'excluded') return `- ${it.id} EXCLUDED — ${it.label || ''} (do not execute)`;
+      if (disposition === 'blocked') return `- ${it.id} BLOCKED — ${it.label || ''} (do not execute)`;
+      if (disposition === 'conditional') {
+        const requires = Array.isArray(it.requires) && it.requires.length ? it.requires.join(', ') : '';
+        const gate = [requires ? `requires ${requires} done` : '', it.condition ? `condition: ${it.condition}` : ''].filter(Boolean).join('; ');
+        return `- ${it.id} CONDITIONAL — ${it.label || ''}${gate ? ` (${gate})` : ' (gate not met — do not run until the person re-approves)'}`;
+      }
+      return `- ${it.id} INCLUDE — ${it.label || ''}`;
+    }).join('\n')}\n\n`
+    : '';
+  // Per-item ledger from earlier turns (K09A). Remembering what already ran is
+  // the only duplicate protection the server can offer an external action.
+  const ledger = w.itemResults && typeof w.itemResults === 'object' ? w.itemResults : {};
+  const labelOf = (id) => (planItems.find((it) => it.id === id)?.label) || '';
+  const doneIds = Object.keys(ledger).filter((id) => ledger[id]?.status === 'done');
+  const failedIds = Object.keys(ledger).filter((id) => ledger[id]?.status === 'failed');
+  const doneBlock = doneIds.length
+    ? `ALREADY COMPLETED ITEMS — do not repeat these actions (no second email, post, submission, or PR); leave them alone:\n${doneIds.map((id) => `- ${id}${labelOf(id) ? ` — ${labelOf(id)}` : ''}${ledger[id]?.note ? ` (${ledger[id].note})` : ''}`).join('\n')}\n\n`
+    : '';
+  const retryBlock = failedIds.length
+    ? `FAILED ITEMS — retry only these ids; leave done ids alone:\n${failedIds.map((id) => `- ${id}${labelOf(id) ? ` — ${labelOf(id)}` : ''}${ledger[id]?.note ? ` (${ledger[id].note})` : ''}`).join('\n')}\n\n`
+    : '';
+  return { w, genesis, planBlock: `${planBlock}${scopeBlock}${doneBlock}${retryBlock}`, plan, planItems, scopeItems };
 }
 
 function workPrompt(a, ctx) {
@@ -853,14 +895,19 @@ function workPrompt(a, ctx) {
   // K08: default ordinary execution. Absence of skill/deliverTo is the default
   // path — the agent runs with its normal capabilities and produces no Artifact.
   const defaultExecutionRule = 'Use the agent\'s normal capabilities unless the request genuinely calls for a specialized workflow. Omit `skill` and `deliverTo` for ordinary operational work: the plan will execute with the agent\'s default capabilities and produce no Orbit Artifact. Set `skill` only when the deliverable needs an installed authoring workflow (a new article → `article-writer`; an editorial review → `blog-critic`) and `deliverTo` only when the result is a collaborative document (`{kind:\'artifact\',mode:\'new\'}` or an existing artifact). Never attach a writing skill or an Artifact to infrastructure, operations, research, or submission tasks.';
+  // K09B: multi-item planning contract. The stable ids come from the structured
+  // source; the person's words stay in the transcript and the agent maps them to
+  // ids in the returned plan — the server never parses prose for scope.
+  const itemsRule = 'When the source is a grouped decision (a numbered item list, a structured `## Action items` block in the genesis, or a linked items file), return `plan.items` for every original item with its stable `id` and `label` and a `disposition` (`included` | `excluded` | `conditional`). If the source lists N items in a linked file and there is no structured list, return `items` when the person\'s answer changes scope. Mark an item `conditional` only when it has `requires` (other item ids in this list) or a `condition`; never drop an item whose disposition did not change. Map "skip 8" or "hold 2 until ..." to that item\'s id with disposition `excluded` or `conditional`.';
+  const scopeRule = 'Execute only the APPROVED SCOPE above when one is present: never run an EXCLUDED or BLOCKED item, and run a CONDITIONAL item only after every id it requires is already done (report completed prerequisites in `result.items`). Report per-item outcomes in `result.items` using the same ids, and never repeat an ALREADY COMPLETED item — no second email, post, submission, or PR. If something genuinely needs a different scope, do not extend it yourself: stop and return a revised `plan` with `items`; the person must approve it.';
   const task = mode === 'plan'
     ? `YOUR TASK — PLAN
-This session starts from the genesis above. Investigate before you plan: use your own tools to check whether it is still worth doing and what is missing, rather than paraphrasing the source into a checklist. Answer the person's actual question, then propose 2-5 concrete steps. Do not start external actions. ${defaultExecutionRule}`
+This session starts from the genesis above. Investigate before you plan: use your own tools to check whether it is still worth doing and what is missing, rather than paraphrasing the source into a checklist. Answer the person's actual question, then propose 2-5 concrete steps. Do not start external actions. ${defaultExecutionRule} ${itemsRule}`
     : mode === 'explore'
       ? `YOUR TASK — EXPLORE
-Think alongside the person. Respond to what they actually said in the conversation above, build on what is already settled, and say something they did not already know. Do not restate the brief. No external actions. If the person asks for the document itself, hand it over in this turn with the artifact field below — a draft inside the workspace is not an external action. When there is enough material for a deliverable, or the person asks you for a plan ("propose the plan", "return it in the plan field"), propose it in the \`plan\` field (goal, rationale, optional installed skill, 2-4 steps) — a plan written only in the reply prose with plan:null is a failed turn and leaves the plan card unrendered. ${defaultExecutionRule}`
+Think alongside the person. Respond to what they actually said in the conversation above, build on what is already settled, and say something they did not already know. Do not restate the brief. No external actions. If the person asks for the document itself, hand it over in this turn with the artifact field below — a draft inside the workspace is not an external action. When there is enough material for a deliverable, or the person asks you for a plan ("propose the plan", "return it in the plan field"), propose it in the \`plan\` field (goal, rationale, optional installed skill, 2-4 steps) — a plan written only in the reply prose with plan:null is a failed turn and leaves the plan card unrendered. ${defaultExecutionRule} ${itemsRule}`
       : `YOUR TASK — EXECUTE
-Do the work in this session now, and use the conversation above: the person's words, your own earlier replies, and the accepted plan are all context you already have. Never ask the person to repeat something that appears above. If something above answers their question, use it.`;
+Do the work in this session now, and use the conversation above: the person's words, your own earlier replies, and the accepted plan are all context you already have. Never ask the person to repeat something that appears above. If something above answers their question, use it. ${scopeRule}`;
 
   return `You are the agent working inside Orbit (${BASE}). You keep the thread: this session's genesis, plan and full conversation are below, so a follow-up question is a continuation, not a fresh start.
 
@@ -884,7 +931,8 @@ ${task}
 WHAT TO RETURN
 ${JSON_RULES}
 Return exactly one object:
-{"reply":"<what you found or did, in markdown, addressed to the human>","plan":{"goal":"","rationale":"","steps":[{"title":"","detail":""}]},"interaction":null,"result":{"summary":"","verified":[],"links":[],"remaining":""},"continue":false,"state":"awaiting_direction|awaiting_feedback|completed"}
+{"reply":"<what you found or did, in markdown, addressed to the human>","plan":{"goal":"","rationale":"","steps":[{"title":"","detail":""}],"items":[{"id":"","label":"","detail":"","requires":[],"disposition":"included|excluded|conditional","condition":""}]},"interaction":null,"result":{"summary":"","verified":[],"links":[],"remaining":"","items":[{"id":"","status":"done|failed|skipped","note":""}]},"continue":false,"state":"awaiting_direction|awaiting_feedback|completed"}
+- \`plan.items\` and \`result.items\` are optional: include them only when the session has a structured item list or an APPROVED SCOPE. Each item keeps the same stable \`id\` from the source through plan, approval, execution and result.
 
 To hand over a document, add an "artifact" field alongside "reply":
 {"artifact":{"title":"<short title>","markdown":"<the whole document, in markdown>"}}
