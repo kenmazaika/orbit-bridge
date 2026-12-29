@@ -9,7 +9,7 @@
  */
 import { spawn, execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { mkdirSync, openSync, writeSync, closeSync, readFileSync, writeFileSync, renameSync, unlinkSync, realpathSync, statSync } from 'node:fs';
+import { mkdirSync, openSync, writeSync, closeSync, existsSync, readFileSync, writeFileSync, renameSync, unlinkSync, realpathSync, statSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { join, resolve, isAbsolute, sep, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -565,6 +565,77 @@ async function writeSelfCheck(result) {
 //     installer's stored 0 is never upgraded without that observation.
 let lastSelfCheck = null;
 
+// -------------------------------------------------- metrics CLI capability ---
+// M-11 capability handshake for the guided metrics setup. The paired agent talks to
+// Orbit through the `orbit` CLI, and `orbit metrics` only exists from orbit-cli
+// 0.2.0 (I06's METRICS_MIN_VERSION). The bridge runs on the same machine as the
+// agent, so it asks the installed binary once per readiness report and tells
+// Orbit the version and whether metrics commands are supported. The probe is the
+// same for OpenClaw and Hermes: one CLI, one answer.
+export const METRICS_MIN_CLI_VERSION = '0.2.0';
+
+/** First semver-looking token in a version string (`orbit 0.2.0` -> `0.2.0`). */
+export function parseOrbitVersion(text) {
+  const m = /(\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)/.exec(String(text || ''));
+  return m ? m[1] : null;
+}
+
+/** True when the version is at least METRICS_MIN_CLI_VERSION. Non-semver is false. */
+export function orbitSupportsMetrics(version) {
+  const v = parseOrbitVersion(version);
+  if (!v) return false;
+  const have = v.split(/[-+]/)[0].split('.').map((n) => Number(n));
+  const need = METRICS_MIN_CLI_VERSION.split('.').map((n) => Number(n));
+  for (let i = 0; i < 3; i += 1) {
+    if (have[i] !== need[i]) return have[i] > need[i];
+  }
+  return true;
+}
+
+/** Where the agent's `orbit` CLI lives, resolved the way the agent shell sees it. */
+export function orbitCliPath(env = process.env) {
+  if (env.ORBIT_CLI_BIN) return env.ORBIT_CLI_BIN;
+  const home = env.HOME || homedir();
+  for (const c of [join(home, '.local/bin/orbit'), '/usr/local/bin/orbit']) {
+    if (existsSync(c)) return c;
+  }
+  return 'orbit';
+}
+
+/**
+ * Ask the installed `orbit` CLI what it supports. `orbit version --json` is the
+ * CLI's own answer (`supports_metrics`); `orbit --version` plus the minimum
+ * version is the fallback for a CLI that predates the JSON form. A missing or
+ * unreadable CLI is `metrics_support: false` with no version — an honest "this
+ * agent cannot track yet", never an assumed yes.
+ */
+export function probeOrbitCli(env = process.env) {
+  const bin = orbitCliPath(env);
+  const run = (args) => execFileSync(bin, args, {
+    encoding: 'utf8', timeout: 5000, stdio: ['ignore', 'pipe', 'ignore'], env,
+  });
+  try {
+    const parsed = JSON.parse(run(['version', '--json']));
+    const version = String(parsed?.version || '').trim();
+    if (parseOrbitVersion(version)) {
+      return {
+        installed: true,
+        cli_version: parseOrbitVersion(version),
+        metrics_support: typeof parsed.supports_metrics === 'boolean'
+          ? parsed.supports_metrics
+          : orbitSupportsMetrics(version),
+      };
+    }
+  } catch { /* fall through to the plain version line */ }
+  try {
+    const version = parseOrbitVersion(run(['--version']));
+    if (version) {
+      return { installed: true, cli_version: version, metrics_support: orbitSupportsMetrics(version) };
+    }
+  } catch { /* CLI absent or unusable */ }
+  return { installed: false, cli_version: null, metrics_support: false };
+}
+
 function truthyEnv(name) {
   const v = String(process.env[name] ?? '').trim();
   if (v === '1' || v.toLowerCase() === 'true' || v.toLowerCase() === 'yes') return true;
@@ -686,6 +757,7 @@ export function installInfo() {
 async function reportReadiness(result) {
   if (!result) return false;
   const info = installInfo();
+  const metrics = probeOrbitCli();
   const body = {
     at: result.at || new Date().toISOString(),
     checks: {
@@ -699,6 +771,10 @@ async function reportReadiness(result) {
       reboot_verified: info.reboot_verified,
     },
     workflows: workflowCount,
+    // M-11: whether the installed `orbit` CLI has the metrics commands, so Orbit
+    // can tell a person whose paired agent predates tracking to re-pair.
+    metrics_support: metrics.metrics_support,
+    cli_version: metrics.cli_version,
   };
   try {
     const saved = await call('/connections/readiness', 'POST', body);
@@ -1037,6 +1113,130 @@ Return:
 ${JSON_RULES}`;
 }
 
+// ----------------------------------------------------------- metrics.setup ---
+// Guided metrics setup (Baijie sprint 11). One agent action kind, `metrics.setup`,
+// shared by both harnesses. The six numbered steps and the surrounding sentences
+// are the same text the server's renderSetupInstruction renders (M-6); the bridge
+// adds the minimum CLI version (I06: 0.2.0), the Orbit base URL, the Setting-up
+// rule and the JSON return contract. It contains no secret, no credential path and
+// no local path: agentEnv() already exports ORBIT_URL and ORBIT_TOKEN to the agent
+// turn, so the prompt only says to use them as they are.
+export const METRICS_SETUP_STEPS = Object.freeze([
+  '1. Check for an existing tracked group that already covers this. If one does, update it instead of making a second one.',
+  '2. Work out what can be measured for this, and which measurements are actually available to you with the access you have now. Prefer a small useful set (3-5) over a long list.',
+  '3. Register a tracked group with Orbit and one metric per measurement, each with its unit and reporting period (orbit metrics track / metric-add). A metric is always a number; a highlight like "best post" is not a metric.',
+  '4. Set up collection (use the schedule tool you already use) and record the first real measurement. Do not estimate a number; if you cannot read it, say so.',
+  '5. Report the group as observed with what is covered and what is not.',
+  '6. Tell me, in two sentences, what is now tracked and anything you still need from me.',
+]);
+
+/** An action failure that carries whether a retry can possibly succeed. */
+export function metricsSetupFailure(message, { retryable = false } = {}) {
+  const error = new Error(message);
+  error.retryable = retryable;
+  return error;
+}
+
+const setupText = (value) => (typeof value === 'string' ? value.trim() : '');
+
+/**
+ * Validate one `metrics.setup` action's input. The fields are fixed by the
+ * contract: {request_id, prompt, existing_groups, report_time, timezone,
+ * orbit_base_url?}. A malformed action is a non-retryable failure: retrying the
+ * same payload cannot turn it into a request.
+ */
+export function metricsSetupInput(a = {}) {
+  const raw = a && typeof a === 'object' && a.input && typeof a.input === 'object' ? a.input : {};
+  const requestId = setupText(raw.request_id) || setupText(a?.request_id);
+  if (!requestId) throw metricsSetupFailure('metrics_setup_invalid_request_id');
+  const prompt = setupText(raw.prompt);
+  if (!prompt) throw metricsSetupFailure('metrics_setup_invalid_prompt');
+  let groups = [];
+  if (raw.existing_groups !== undefined && raw.existing_groups !== null) {
+    if (!Array.isArray(raw.existing_groups)) throw metricsSetupFailure('metrics_setup_invalid_existing_groups');
+    groups = raw.existing_groups.map((g) => {
+      if (!g || typeof g !== 'object') throw metricsSetupFailure('metrics_setup_invalid_existing_groups');
+      const id = setupText(g.id);
+      const title = setupText(g.title);
+      const slug = setupText(g.slug);
+      if (!id && !title) throw metricsSetupFailure('metrics_setup_invalid_existing_groups');
+      return { id, title: title || id, slug };
+    });
+  }
+  const optionalText = (name) => {
+    const v = raw[name];
+    if (v === undefined || v === null) return '';
+    if (typeof v !== 'string') throw metricsSetupFailure(`metrics_setup_invalid_${name}`);
+    return v.trim();
+  };
+  return {
+    request_id: requestId,
+    prompt,
+    existing_groups: groups,
+    report_time: optionalText('report_time'),
+    timezone: optionalText('timezone'),
+    orbit_base_url: optionalText('orbit_base_url'),
+  };
+}
+
+/** The harness-neutral six-step setup instruction (same text as M-6). */
+export function metricsSetupInstruction(input) {
+  const groups = Array.isArray(input.existing_groups) ? input.existing_groups : [];
+  const list = groups.length
+    ? groups.map((g) => `   - ${g.title} — ${g.id}${g.slug ? ` (${g.slug})` : ''}`).join('\n')
+    : '   none yet';
+  const steps = METRICS_SETUP_STEPS.map((line) => (
+    line.startsWith('1.') ? `${line}\n   Existing groups:\n${list}` : line
+  )).join('\n');
+  const base = String(input.orbit_base_url || '').replace(/\/+$/, '').replace(/\/api\/v1$/, '');
+  const reportTime = input.report_time || '(not set)';
+  const timezone = input.timezone || '(not set)';
+  return [
+    `Help me start tracking: "${input.prompt}".`,
+    '',
+    `Setup request: ${input.request_id}`,
+    '',
+    `First run \`orbit --version\`; if it is older than ${METRICS_MIN_CLI_VERSION} or \`orbit metrics\` is not a command, re-run pairing STEP 5-6 and tell me. A missing or older CLI is a setup failure with that one-line fix, never a metric failure: register nothing.`,
+    '',
+    "Use your Orbit skill (metrics section). Don't ask me which metrics exist — find out what is actually measurable first.",
+    '',
+    steps,
+    '',
+    `Report time: ${reportTime} (${timezone}).`,
+    '',
+    'If something needs my sign-in or an API key, stop and tell me exactly what to do (one step), and report the group as needing access. Never put a credential in Orbit or in a message.',
+    '',
+    `Orbit API: ${base || '(from your environment)'}. The \`orbit\` CLI is already pointed at it for this turn (ORBIT_URL and ORBIT_TOKEN are set in your environment); use them as they are and never print, copy or store the key.`,
+    '',
+    'Collection jobs: mark the native schedule with `orbit-metrics:<group_id>` in its name or description, and leave unmarked jobs alone.',
+  ].join('\n');
+}
+
+/**
+ * The full prompt one `metrics.setup` action hands to the agent. The instruction
+ * block is identical for OpenClaw and Hermes; only the YOUR OWN WORKING CONTEXT
+ * block below it differs, through the same agentContext() every other action uses.
+ */
+export function metricsSetupPrompt(a, env = process.env) {
+  const input = metricsSetupInput(a);
+  const origin = String(input.orbit_base_url || BASE || '').replace(/\/+$/, '').replace(/\/api\/v1$/, '');
+  const instruction = metricsSetupInstruction({ ...input, orbit_base_url: origin });
+  return `You are the agent working inside Orbit (${BASE}). Orbit received a tracked-group setup request from the person and handed it to you; the request and its six steps are below.
+
+${instruction}
+
+${agentContext(env)}
+
+WHAT TO RETURN
+${JSON_RULES}
+Return exactly one object:
+{"reply":"<two sentences: what is now tracked, and anything you still need from me>","state":"completed"}
+- "state":"completed" is the normal ending. "reply" is the short answer the person reads in Orbit, in two sentences: what is now tracked, and anything you still need from them.
+- Use "state":"needs_input" when the person must do something first (for example sign in to a service in the browser you use, or add an access key in your own tool). "reply" is then the one concrete step, shown to them verbatim: one step, no credential values, no local file paths. Still report the group as observed with what is covered and what is not.
+- Register only numeric metrics you can really read; never invent a measurement and never record 0 for something you could not read. If you registered a group but have no real reading yet, the group stays Setting up until you record a measurement with \`orbit metrics measure\` and report an observation with \`orbit metrics observe\`. Completing this turn with a reply alone leaves it Setting up.
+- If this cannot be measured at all, or the CLI is missing or older than ${METRICS_MIN_CLI_VERSION}, return {"reply":"<one-line reason with the fix>","state":"failed"} and register nothing. Add "continue":true only if a retry could plausibly succeed.`;
+}
+
 // ------------------------------------------------------- work artifacts ---
 // A work turn can deliver the document itself. The server has the only honest path
 // already: POST /objects with work_session_id creates the artifact AND links it to
@@ -1341,7 +1541,34 @@ const handlers = {
   'workflow.resume': workflowAction,
   'workflow.remove': workflowAction,
   'workflow.run': workflowAction,
+  'metrics.setup': metricsSetupAction,
 };
+
+// The one guided-metrics action kind (Decision 4: `metrics.suggest` is deferred,
+// never a second kind). It reuses the queue lifecycle: claimed by processAction,
+// marked working by runActionAgent, then needs_input (the person must do one step)
+// or done (a reply). The bridge never writes a measurement or an observation
+// itself — only the agent does, through the orbit CLI — so completing this action
+// with a reply and no observation leaves the group Setting up on the server.
+export async function metricsSetupAction(a, token) {
+  const input = metricsSetupInput(a);
+  const out = await runActionAgent(a, token, metricsSetupPrompt(a));
+  const reply = String(out?.reply || '').trim();
+  // The return contract uses the parser's existing keys (`state`, `continue`), so
+  // agent-payload.mjs and its cross-repo parity corpus stay untouched.
+  const state = String(out?.state || '').trim().toLowerCase();
+  if (state === 'failed') {
+    // A clear agent-declared failure (nothing measurable; CLI missing or too old)
+    // is terminal unless the agent itself says a retry could succeed.
+    throw metricsSetupFailure(reply || 'metrics_setup_failed', { retryable: out.continue === true });
+  }
+  if (state === 'needs_input') {
+    await call(`/agent/actions/${enc(a.id)}/progress`, 'POST', { status: 'needs_input', reply, token });
+    return { status: 'needs_input', reply, input };
+  }
+  await call(`/agent/actions/${enc(a.id)}/complete`, 'POST', { reply, token });
+  return { status: 'completed', reply, input };
+}
 
 async function workAction(a, token, context = {}) {
   const outbox = context.outbox || resultOutbox();
@@ -1835,8 +2062,10 @@ async function main() {
           noteFailure();
           // A transport failure is retryable by definition; a definitive refusal (409)
           // is not. Losing this report leaves the step claimed until its lease expires,
-          // so it gets the same bounded retry as any other delivery.
-          const retryable = e.status ? Boolean(e.retryable) : true;
+          // so it gets the same bounded retry as any other delivery. A handler may also
+          // declare retryability on the error itself (a malformed metrics.setup input
+          // can never succeed on retry).
+          const retryable = e.retryable !== undefined ? Boolean(e.retryable) : (e.status ? false : true);
           const reported = await reportActionFailure(apiRequest, a.id, redactSecrets(e.message), undefined, { retryable });
           if (!reported) {
             console.error(`[${a.id}] failure report not delivered`
@@ -1885,6 +2114,7 @@ export {
   // does not start a poller (RUN_MAIN is false), so these are safe to exercise directly.
   selfCheck, reportReadiness, refreshReadiness, syncWorkflowCatalog,
 };
+export function actionKinds() { return Object.keys(handlers); }
 export function workflowCountForTest() { return workflowCount; }
 
 if (RUN_MAIN && !CHECK_ONLY) main();

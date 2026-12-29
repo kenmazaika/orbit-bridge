@@ -146,9 +146,16 @@ agent and posts the result to `POST /api/v1/connections/readiness`:
     "linger": true,
     "reboot_verified": false
   },
-  "workflows": 6
+  "workflows": 6,
+  "metrics_support": true,
+  "cli_version": "0.2.0"
 }
 ```
+
+`metrics_support` is `true` only when the installed `orbit` CLI knows the metrics commands
+(`orbit version --json` reports `supports_metrics`, or `orbit --version` is `>= 0.2.0`).
+`false` with `cli_version: null` means no usable `orbit` CLI was found. Point
+`ORBIT_CLI_BIN` at a specific binary to override the resolved `orbit`.
 
 Orbit derives four separate claims from it, and never shows a green state from a process
 being alive or an HTTP 200:
@@ -445,9 +452,20 @@ The bridge dispatches every Orbit action type. Each handler asks your agent for 
 | `artifact.masthead` | `{reply, asset:{filename,mime,dataBase64}}` | uploads the image and marks it active |
 | `artifact.publish` | `{reply, publication:{url}}` | records the publication — **requires `ORBIT_PUBLISH_ENABLED=1`** |
 | `inbox.decision` | `{reply}` | carries out the approved inbox action and reports |
+| `metrics.setup` | `{reply, state:"completed"\|"needs_input"\|"failed"}` | completes the action with the two-sentence reply, or reports `needs_input` with the one access step; a declared failure is reported as failed (retryable only with `continue:true`) |
 
 Notes:
 
+- `metrics.setup` is the only metric-related action kind. The prompt carries the same six steps
+  the Orbit setup instruction renders, the existing tracked groups, the minimum `orbit` CLI
+  version (`0.2.0`) and the Orbit base URL; it never contains a credential or credential path.
+  The bridge itself writes no measurement or observation — the agent does, through
+  `orbit metrics measure` / `orbit metrics observe` — so a reply without an observation leaves
+  the group `Setting up` on the server.
+- Readiness carries `cli_version` (from `orbit --version`) and `metrics_support` (`true` only
+  when `orbit version --json` reports `supports_metrics` or the version is `>= 0.2.0`) so Orbit
+  can ask a person whose paired agent predates tracking to re-pair. Set `ORBIT_CLI_BIN` to
+  probe a specific binary.
 - Claims are fenced and completions are idempotent, so restarting the bridge cannot double-execute an action.
 - Publishing is disabled by default. It only runs when the operator sets `ORBIT_PUBLISH_ENABLED=1` **and** the action carries `options.confirm = true`.
 - Artifact writes require a runner key with `artifacts:write`. A runner key scoped only to `agent:run` can read the queue and complete Work sessions but cannot create revisions.

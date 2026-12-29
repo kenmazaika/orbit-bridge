@@ -12,6 +12,7 @@ import { readFileSync } from 'node:fs';
 
 const skill = readFileSync(new URL('../skills/orbit/SKILL.md', import.meta.url), 'utf8');
 const scenarios = readFileSync(new URL('../skills/orbit/references/scenarios.md', import.meta.url), 'utf8');
+const metrics = readFileSync(new URL('../skills/orbit/references/metrics.md', import.meta.url), 'utf8');
 
 test('the orbit skill is versioned and carries a short trigger description', () => {
   const fm = skill.match(/^---\r?\n([\s\S]*?)\r?\n---/);
@@ -37,6 +38,7 @@ test('the orbit skill carries every required section', () => {
     '## Inbox → Work handoff',
     '## Orbit Files, pending transfers and the retention model',
     '## A folder id is a unit of context',
+    '## Metrics and the Daily Report',
     '## Updating this skill',
     '## References',
   ]) {
@@ -149,7 +151,7 @@ test('the scenario reference has the eight delivery examples with all four answe
 });
 
 test('the shared guidance carries no credentials, personal paths, or tenant details', () => {
-  for (const [name, text] of [['SKILL.md', skill], ['references/scenarios.md', scenarios]]) {
+  for (const [name, text] of [['SKILL.md', skill], ['references/scenarios.md', scenarios], ['references/metrics.md', metrics]]) {
     for (const re of [
       /\/home\//, /\bKen\b/, /kenmazaika/i, /notesfromtheloop/i, /dropbox-mirror/i,
       /orbit-objects/, /\/Users\//, /@[A-Za-z0-9-]+\.[A-Za-z]{2,}/,
@@ -159,6 +161,53 @@ test('the shared guidance carries no credentials, personal paths, or tenant deta
     ]) {
       assert.ok(!re.test(text), `${name} must not match ${re}`);
     }
+  }
+});
+
+test('the orbit skill carries the metrics and Daily Report contract', () => {
+  assert.match(skill, /## Metrics and the Daily Report/);
+  assert.match(skill, /orbit --version` must be `0\.2\.0` or newer/s);
+  assert.match(skill, /orbit\s+metrics\s+track/);
+  assert.match(skill, /orbit\s+metrics\s+metric-add/);
+  assert.match(skill, /orbit\s+metrics\s+measure/);
+  assert.match(skill, /orbit\s+metrics\s+observe/);
+  assert.match(skill, /orbit-metrics:<group_id>/);
+  assert.match(skill, /best post/);
+  assert.match(skill, /Never invent a value and never store 0/);
+  assert.match(skill, /pause\|resume\|retire/);
+  assert.match(skill, /references\/metrics\.md/);
+  assert.match(skill, /one registry and one setup flow/);
+
+  // The reference is the complete contract the prompt points at.
+  assert.match(metrics, /0\.2\.0/);
+  assert.match(metrics, /supports_metrics/);
+  assert.match(metrics, /orbit\s+metrics\s+list/);
+  assert.match(metrics, /orbit\s+metrics\s+show/);
+  assert.match(metrics, /orbit\s+metrics\s+track/);
+  assert.match(metrics, /orbit\s+metrics\s+metric-add/);
+  assert.match(metrics, /orbit\s+metrics\s+measure/);
+  assert.match(metrics, /orbit\s+metrics\s+observe/);
+  assert.match(metrics, /orbit\s+metrics\s+pause\s+<group>/);
+  assert.match(metrics, /orbit\s+metrics\s+resume\s+<group>/);
+  assert.match(metrics, /orbit\s+metrics\s+retire\s+<group>/);
+  assert.match(metrics, /orbit\s+report\s+show/);
+  assert.match(metrics, /orbit-metrics:<group_id>/);
+  assert.match(metrics, /partial/i);
+  assert.match(metrics, /needs_access/);
+  assert.match(metrics, /never invent a value/i);
+  assert.match(metrics, /never store 0/i);
+  assert.match(metrics, /needs_input/);
+  assert.match(metrics, /One setup flow for UI and conversation/);
+});
+
+test('the skill introduces no retired workflow names', () => {
+  const forbidden = [
+    /wfdef_personal-strategist/i, /wfdef_curiosity-loop/i, /wfdef_quick-wins/i, /wfdef_papercut-finder/i,
+    /personal.strategist/i, /curiosity.loop/i, /quick.wins/i, /papercut.finder/i,
+  ];
+  for (const re of forbidden) {
+    assert.ok(!re.test(skill), `SKILL.md must not name a retired workflow (${re})`);
+    assert.ok(!re.test(metrics), `references/metrics.md must not name a retired workflow (${re})`);
   }
 });
 

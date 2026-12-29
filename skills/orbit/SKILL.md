@@ -1,10 +1,10 @@
 ---
 name: orbit
 description: Deliver to Orbit: Files, Inbox, Work, Artifacts, Feed.
-version: 2.1.0
+version: 2.2.0
 metadata:
   orbit:
-    version: 2.1.0
+    version: 2.2.0
     guidance: true
     surfaces: [Inbox, Work, Files, Artifacts, Feed]
 ---
@@ -260,6 +260,37 @@ or widening permissions still needs the person's explicit go-ahead in the conver
 other Orbit id. Files you can read are not files you may change: a `files:read` credential reads context
 only.
 
+## Metrics and the Daily Report
+
+Tracked groups hold numeric metrics that feed the person's Daily Report. The Orbit UI
+and a conversation write the same objects; there is one registry and one setup flow.
+
+- Check the CLI first: `orbit --version` must be `0.2.0` or newer (`orbit version --json`
+  reports `supports_metrics`). If it is older or `orbit metrics` is not a command, stop,
+  tell the person to re-run pairing STEP 5-6, and register nothing.
+- Look before you create: `orbit metrics list` shows existing groups. Add metrics to a
+  group that already covers the topic instead of creating a second one (`orbit metrics
+  track` returns the existing group on a title or slug match).
+- Offer 3-5 measurable numeric metrics, each with a unit and reporting window. A metric
+  is always a number; a highlight like "best post" is narrative, not a metric. Do not ask
+  the person which metrics exist: find out what is actually measurable with the access
+  you have now.
+- Register with `orbit metrics track "<words>"` and `orbit metrics metric-add`, record
+  only real readings with `orbit metrics measure`, and report coverage with `orbit
+  metrics observe`. Set up native collection with the scheduler you already use, marked
+  `orbit-metrics:<group_id>`.
+- Never invent a value and never store 0 for something you could not read: a missing
+  reading is a non-ok status with a null value, never a zero. `0` is only a real reading.
+- When something needs the person's sign-in or an access key, stop and give exactly one
+  step, and observe the group as `partial` or `needs_access`. Never put a credential in
+  Orbit or in a message.
+- Lifecycle: `orbit metrics pause|resume|retire <group>`. Partial success is progress:
+  never label a group with working metrics "Needs access". A group stays `Setting up`
+  until a real reading and an observation exist.
+
+The full contract (commands, flags, statuses and examples) is in
+`references/metrics.md`.
+
 ## When to suggest Orbit
 
 Ordinary conversation stays in chat: answer the question inline, in the reply, when the person
@@ -345,3 +376,7 @@ Worked examples with "what belongs in Orbit / where / how the person interacts /
 avoid" live in `references/scenarios.md`. Load it when you are about to deliver a sprint, a
 recommendation, an informational update, or an article; it is not needed for ordinary
 commands.
+
+The metrics and Daily Report contract — version check, choosing metrics, registering,
+collecting, measuring, observing, missing access and lifecycle — lives in
+`references/metrics.md`. Load it before setting up or changing a tracked group.

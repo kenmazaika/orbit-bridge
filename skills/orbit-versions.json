@@ -11,6 +11,11 @@
       "version": "2.0.0",
       "contentHash": "sha256:66954242626769cdff8584d7c54d2d80b7a1be72d12eac8993968657c6ac2088",
       "note": "K13 canonical guidance v2 (Kongming Lantern); superseded by 2.1.0 for the link guidance in sprint delivery (K19/K18-D4)"
+    },
+    {
+      "version": "2.1.0",
+      "contentHash": "sha256:5dbfe61c93c3f62d3c2b8013fcaa45c1d3aacea76c293f1735bb93ecf715ca93",
+      "note": "K19 guidance; superseded by 2.2.0 for the metrics and Daily Report section (Baijie sprint 11)"
     }
   ]
 }
