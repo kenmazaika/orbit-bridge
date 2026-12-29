@@ -261,7 +261,7 @@ node --test tests/native-hermes-live.test.mjs
 ORBIT_LIVE_NATIVE_TESTS=0 node --test tests/native-hermes-live.test.mjs   # force skip
 
 # operator CLI, against the runtime this host actually runs
-echo '{"installationId":"wfinst_…","definition":{"skill":"quick-wins","label":"Quick Wins","prompt":"…"},
+echo '{"installationId":"wfinst_…","definition":{"skill":"research-brief","label":"Research Brief","prompt":"…"},
        "schedule":{"cron":"0 9 * * *"},"desired":{"timezone":"America/Los_Angeles"}}' \
   | node bin/orbit-workflow.mjs verify --spec - --runtime hermes
 node bin/orbit-workflow.mjs reconcile --spec spec.json --repair

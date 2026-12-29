@@ -19,7 +19,7 @@
 //   orbit-workflow run       --spec spec.json
 //
 // Spec shape (the action payload Orbit enqueues):
-//   {"installationId":"wfinst_…","definition":{"skill":"quick-wins","label":"Quick Wins","prompt":"…"},
+//   {"installationId":"wfinst_…","definition":{"skill":"research-brief","label":"Research Brief","prompt":"…"},
 //    "schedule":{"cron":"0 9 * * *"},"desired":{"timezone":"America/Los_Angeles","paused":false,
 //     "conflictDecision":"keep-both"}}
 //
@@ -31,7 +31,7 @@
 // An adopted (registered) workflow carries the person's own job instead of a
 // schedule Orbit may write:
 //   {"installationId":"wfinst_…","adoption":{"mode":"adopted","nativeJobId":"<runtime job id>",
-//     "fingerprint":"sha256:…"},"definition":{"skill":"personal-strategist"}}
+//     "fingerprint":"sha256:…"},"definition":{"skill":"research-brief"}}
 //
 // Env: ORBIT_WORKFLOW_RUNTIME=openclaw|hermes (default: inferred from ORBIT_AGENT_CMD)
 

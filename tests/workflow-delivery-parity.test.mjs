@@ -1,4 +1,5 @@
-// One destination adapter, four self-contained workflow packages.
+// One destination adapter, four archived workflow packages (retired from the shipped
+// bundle in I08; kept here so the delivery contract stays tested on their bytes).
 //
 // Each skill is installed on its own (installSkillIfMissing copies just that directory), so
 // each must carry the deliverer. The canonical source is lib/workflow-delivery.py; the four
@@ -16,7 +17,7 @@ const canonical = readFileSync(join(ROOT, 'lib', 'workflow-delivery.py'));
 
 test('every workflow ships the same deliverer as the canonical lib copy', () => {
   for (const skill of SKILLS) {
-    const path = join(ROOT, 'skills', skill, 'scripts', 'deliver.py');
+    const path = join(ROOT, 'archived', 'skills', skill, 'scripts', 'deliver.py');
     const bytes = readFileSync(path);
     assert.ok(bytes.equals(canonical), `${skill}/scripts/deliver.py drifted from lib/workflow-delivery.py`);
     assert.ok((statSync(path).mode & 0o111) !== 0, `${skill}/scripts/deliver.py is not executable`);
@@ -25,7 +26,7 @@ test('every workflow ships the same deliverer as the canonical lib copy', () => 
 
 test('every workflow declares the deliverer and the real destination requirement', () => {
   for (const skill of SKILLS) {
-    const dir = join(ROOT, 'skills', skill);
+    const dir = join(ROOT, 'archived', 'skills', skill);
     const workflow = JSON.parse(readFileSync(join(dir, 'workflow.json'), 'utf8'));
     const skillMd = readFileSync(join(dir, 'SKILL.md'), 'utf8');
     assert.ok(workflow.deterministic_components.includes('scripts/deliver.py'),

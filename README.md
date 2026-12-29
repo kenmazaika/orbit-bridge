@@ -306,27 +306,31 @@ delivery outcome are the runtime's reports. The observation contract, the
 status → evidence table, the DST rules and exactly what was verified (and what was
 not) are in [docs/native-scheduling.md](docs/native-scheduling.md).
 
-`skills/` ships the three starter workflows — `research-brief`, `document-review`,
-`working-draft` — plus `orbit` itself, which teaches the CLI commands, and the four
-proactive workflows the Orbit library offers:
+`skills/` ships the Orbit guidance skill (`orbit`) and three starter skills, each
+declaring its own workflow in front matter:
 
-| Skill | Version | Default schedule | Destination |
-| --- | --- | --- | --- |
-| `personal-strategist` | 1.1.0 | daily, 07:30 local | Feed |
-| `curiosity-loop` | 1.1.0 | daily, 08:00 local | Feed |
-| `quick-wins` | 1.1.0 | daily, 09:00 local | Inbox |
-| `papercut-finder` | 1.1.0 | weekly, Monday 09:00 local | Inbox |
+| Skill | What it is |
+| --- | --- |
+| `orbit` | Orbit's agent guidance: routing, delivery contract, metrics and the Daily Report |
+| `research-brief` | explore workflow — research a question into a brief |
+| `document-review` | explore workflow — review a document against its stated purpose |
+| `working-draft` | artifact workflow — draft and revise a working document |
 
-These four are what Orbit's **enable this workflow** action installs. When the workspace
-enables a workflow, the bridge copies the bundled package out of `skills/` into the agent's
-own skill root (`$HERMES_HOME/skills` or `$OPENCLAW_WORKSPACE/skills`) and then configures
-that runtime's schedule. You do not copy them by hand for that path, and an existing
+Orbit no longer ships default proactive workflows. The four retired proactive workflow
+packages are kept under `archived/skills/` for existing installs and history, outside the
+shipped bundle and outside every catalog scan, so a fresh install never receives them. The
+Daily Report and tracked metrics are built into Orbit and taught by the `orbit` skill; they
+are not scheduled workflow packages.
+
+When a workspace enables a catalog workflow, the bridge copies the bundled package out of
+`skills/` into the agent's own skill root (`$HERMES_HOME/skills` or
+`$OPENCLAW_WORKSPACE/skills`) and then configures that runtime's schedule. An existing
 installed copy is never overwritten — a local edit belongs to the person who made it.
 
 ### The `orbit` guidance skill
 
 `skills/orbit/` is the single canonical source of Orbit's agent guidance — versioned
-(`version: 2.1.0` in its front matter) and shipped here, not served from Orbit. It teaches an
+(`version: 2.2.0` in its front matter) and shipped here, not served from Orbit. It teaches an
 agent which Orbit surface an outcome belongs on (**Files**, **Inbox**, **Work**, **Artifacts**,
 **Feed**, and the agent's own durable storage), default ordinary execution (no skill, no
 Artifact), atomic yesable items and meaningful groupings, the structured delivery contract
@@ -369,7 +373,7 @@ its own regression `tests/`). Its content hash is computed over the package tree
 fresh checkout can prove it received exactly the published bytes:
 
 ```bash
-node -e "import('./lib/native-schedule.mjs').then(m=>console.log(m.inspectSkill('skills/personal-strategist').contentHash))"
+node -e "import('./lib/native-schedule.mjs').then(m=>console.log(m.inspectSkill('skills/research-brief').contentHash))"
 ```
 
 ## Durable files

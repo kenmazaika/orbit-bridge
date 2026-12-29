@@ -21,8 +21,8 @@ import { mkdtempSync, readFileSync, writeFileSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-const SCRIPT = new URL('../skills/quick-wins/scripts/deliver.py', import.meta.url).pathname;
-const GUARD = new URL('../skills/quick-wins/scripts/quickwins_guard.py', import.meta.url).pathname;
+const SCRIPT = new URL('../archived/skills/quick-wins/scripts/deliver.py', import.meta.url).pathname;
+const GUARD = new URL('../archived/skills/quick-wins/scripts/quickwins_guard.py', import.meta.url).pathname;
 
 function run(args, env = {}) {
   return new Promise((resolve) => {
