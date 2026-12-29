@@ -470,6 +470,11 @@ Notes:
   when `orbit version --json` reports `supports_metrics` or the version is `>= 0.2.0`) so Orbit
   can ask a person whose paired agent predates tracking to re-pair. Set `ORBIT_CLI_BIN` to
   probe a specific binary.
+- When a source needs a sign-in or key, the agent reports the one access step (`needs_input`)
+  and records the affected metrics as needing access; the group then reads `Needs access` until a
+  real reading arrives. No credential is ever stored in Orbit or sent in a message. The report
+  itself is assembled by Orbit from the stored measurements and appears in Feed and under Daily
+  report; an agent may publish the day's narrative with `orbit report publish`.
 - Claims are fenced and completions are idempotent, so restarting the bridge cannot double-execute an action.
 - Publishing is disabled by default. It only runs when the operator sets `ORBIT_PUBLISH_ENABLED=1` **and** the action carries `options.confirm = true`.
 - Artifact writes require a runner key with `artifacts:write`. A runner key scoped only to `agent:run` can read the queue and complete Work sessions but cannot create revisions.
