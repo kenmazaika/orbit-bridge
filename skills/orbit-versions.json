@@ -16,6 +16,11 @@
       "version": "2.1.0",
       "contentHash": "sha256:5dbfe61c93c3f62d3c2b8013fcaa45c1d3aacea76c293f1735bb93ecf715ca93",
       "note": "K19 guidance; superseded by 2.2.0 for the metrics and Daily Report section (Baijie sprint 11)"
+    },
+    {
+      "version": "2.2.0",
+      "contentHash": "sha256:75958eb4324e2e84638e43c366f0feabbc83922950c512a034f9049e276ab17e",
+      "note": "I07 metrics guidance and Daily Report contract; superseded by 2.3.0 for first-session recurring-workflow guidance (Sun Wukong S09)"
     }
   ]
 }

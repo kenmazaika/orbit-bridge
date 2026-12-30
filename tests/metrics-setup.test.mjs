@@ -447,7 +447,7 @@ test('the readiness report carries metrics_support and cli_version, identically 
 test('the orbit skill is shipped with the metrics reference and a bumped version', async () => {
   const { shipped, previousHashes } = await import('../scripts/orbit-guidance.mjs');
   const s = shipped();
-  assert.equal(s.version, '2.2.0');
+  assert.equal(s.version, '2.3.0');
   assert.ok(!previousHashes().includes(s.contentHash));
   const dir = join(ROOT, 'skills', 'orbit');
   const files = readdirSync(join(dir, 'references'));

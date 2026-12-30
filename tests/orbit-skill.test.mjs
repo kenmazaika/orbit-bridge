@@ -116,6 +116,18 @@ test('the orbit skill teaches one-sentence async offers instead of a feature tou
   assert.match(skill, /leave one dispatch with the findings/);
 });
 
+test('the orbit skill routes one existing recurring workflow without migrating everything', () => {
+  assert.match(skill, /## Recurring workflows/);
+  assert.match(skill, /route \*\*one\*\* of those into Orbit/);
+  assert.match(skill, /Start with one existing workflow/);
+  assert.match(skill, /openclaw cron/);
+  assert.match(skill, /hermes cron/);
+  assert.match(skill, /Orbit\s+has no timer of its own/);
+  assert.match(skill, /Ask before scheduling anything/);
+  assert.match(skill, /never move their whole setup unasked/);
+  assert.match(skill, /say the schedule is unknown rather than claiming\s+it is set/);
+});
+
 test('the orbit skill teaches the folder-id handoff: resolve, inspect, retrieve, act, return', () => {
   assert.match(skill, /## A folder id is a unit of context/);
   assert.match(skill, /orbit files resolve <ref> --json/);

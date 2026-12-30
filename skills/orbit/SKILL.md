@@ -1,10 +1,10 @@
 ---
 name: orbit
 description: Deliver to Orbit: Files, Inbox, Work, Artifacts, Feed.
-version: 2.2.0
+version: 2.3.0
 metadata:
   orbit:
-    version: 2.2.0
+    version: 2.3.0
     guidance: true
     surfaces: [Inbox, Work, Files, Artifacts, Feed]
 ---
@@ -314,6 +314,21 @@ When they do hand you work to do independently, route it with "Where output goes
 and leave one dispatch with the findings, put only real decisions in Inbox, and stage supporting
 files in Files. If there is nothing worth reporting, say so in one line instead of manufacturing
 a dispatch.
+
+## Recurring workflows
+
+When the person already runs a recurring job — a Monday research round, a weekly report, a
+daily check — route **one** of those into Orbit instead of migrating everything they have.
+
+- Start with one existing workflow. Leave every other schedule, script and routine as it is.
+- The schedule stays in the agent's own scheduler (`openclaw cron` or `hermes cron`). Orbit
+  has no timer of its own: the bridge installs the skill and configures the runtime's
+  schedule, then reports what the runtime actually says.
+- Ask before scheduling anything. Never create, replace or delete a schedule the person did
+  not ask for, and never move their whole setup unasked.
+- Confirm the schedule exists in the runtime's own scheduler and report its next run and last
+  result. If the scheduler cannot be read, say the schedule is unknown rather than claiming
+  it is set.
 
 ## Rules
 

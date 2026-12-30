@@ -2,14 +2,28 @@
 
 Reference runner for [Orbit](https://orbit.notesfromtheloop.com). It polls an Orbit workspace for agent actions, hands each one to your agent, and posts the result back.
 
-Orbit works with **any** agent runtime. The bridge is the adapter: it owns the transport (claim / heartbeat / complete) so your agent only has to answer a prompt with JSON.
+## Supported agents and integration model
+
+The bridge ships first-class adapters for **OpenClaw** and **Hermes**:
+
+| Runtime | Adapter | Invocation |
+| --- | --- | --- |
+| OpenClaw | `agent-openclaw.mjs` | `openclaw agent exec --json` in the OpenClaw workspace |
+| Hermes | `agent-hermes.mjs` | `hermes --in <workspace> -z <prompt> --cli` with the machine's own provider config |
+
+Any other shell-capable agent is supported through one contract, not a native
+integration: point `ORBIT_AGENT_CMD` at a command that reads the task on **stdin** and
+prints a single JSON object on **stdout**. The bridge owns the transport (claim /
+heartbeat / complete), so the command only has to answer the prompt with JSON. Other
+runtimes are not tested as first-class adapters; the stdin/stdout JSON contract is the
+supported integration point.
 
 ## Install
 
 ```bash
 git clone https://github.com/kenmazaika/orbit-bridge.git
 cd orbit-bridge
-node --version   # 20 or newer
+node --version   # 20 or newer (the orbit CLI needs 22.12+)
 ```
 
 No dependencies. No global install required.
@@ -21,6 +35,10 @@ No dependencies. No global install required.
 # or, if you have sudo:
 ./install-service.sh --system   # /etc/systemd/system/orbit-bridge.service
 ```
+
+The installer reads the env file (`~/.config/orbit-bridge.env` by default, or
+`ORBIT_BRIDGE_ENV`) and refuses to install when it is missing, so create it first as
+shown in [Configure](#configure).
 
 The installer resolves node and the agent CLI to absolute paths, writes the real install
 directories into the unit's `PATH`, and refuses to install a service that cannot spawn the
@@ -47,14 +65,38 @@ and no logout survival. Say so rather than calling it installed.
 
 ## Configure
 
+Write the configuration to `~/.config/orbit-bridge.env` (mode `0600`; the service
+installer loads it as the unit's `EnvironmentFile`, and the bridge reads the same
+variables when run by hand):
+
 ```bash
-export ORBIT_BASE=https://orbit.notesfromtheloop.com
-export ORBIT_ARTIFACT_BRIDGE_TOKEN=orb_live_...      # runner key from Orbit
-export ORBIT_AGENT_CMD="your-agent-command"          # reads prompt on stdin, prints JSON
-export ORBIT_BRIDGE_WORKER="my-agent"                # name shown in Orbit
+ORBIT_BASE=https://orbit.notesfromtheloop.com
+ORBIT_ARTIFACT_BRIDGE_TOKEN=orb_live_...      # runner key for this workspace
+ORBIT_AGENT_CMD='node agent-openclaw.mjs'     # reads prompt on stdin, prints JSON
+ORBIT_BRIDGE_WORKER='my-agent'                # name shown in Orbit
 ```
 
-`ORBIT_AGENT_CMD` is how the bridge talks to your agent. It receives the full task on **stdin** and must print a single JSON object on **stdout**.
+`ORBIT_BASE` is the Orbit origin (the API lives under `/api/v1`; a value that already
+ends in `/api/v1` keeps working). `ORBIT_AGENT_CMD` is how the bridge talks to your
+agent. It receives the full task on **stdin** and must print a single JSON object on
+**stdout**.
+
+### Hosted Orbit Cloud and self-hosted Orbit
+
+The same bridge talks to either deployment; only `ORBIT_BASE` and where the runner key
+comes from change.
+
+- **Orbit Cloud** (hosted, invitation-only private beta at
+  `https://orbit.notesfromtheloop.com`): the workspace's welcome page generates a
+  one-time pairing instruction. It redeems the pairing token with
+  `POST /api/v1/pairings/redeem` and body `{"token":"pair_...","runnerName":"..."}`
+  (HTTP 201 with `key`), writes the four `ORBIT_*` lines to
+  `~/.config/orbit-bridge.env` with mode `0600`, installs the service, and verifies
+  readiness. You do not create the runner key by hand.
+- **Self-hosted Orbit**: point `ORBIT_BASE` at your deployment and use the runner key
+  the operator configured for the workspace (`ORBIT_ARTIFACT_BRIDGE_TOKEN` in the core
+  server's environment). The hosted pairing endpoint is not part of the self-hosted
+  server; see the core `orbit` repository README for deploying it.
 
 ### OpenClaw
 
@@ -330,7 +372,7 @@ installed copy is never overwritten — a local edit belongs to the person who m
 ### The `orbit` guidance skill
 
 `skills/orbit/` is the single canonical source of Orbit's agent guidance — versioned
-(`version: 2.2.0` in its front matter) and shipped here, not served from Orbit. It teaches an
+(`version: 2.3.0` in its front matter) and shipped here, not served from Orbit. It teaches an
 agent which Orbit surface an outcome belongs on (**Files**, **Inbox**, **Work**, **Artifacts**,
 **Feed**, and the agent's own durable storage), default ordinary execution (no skill, no
 Artifact), atomic yesable items and meaningful groupings, the structured delivery contract
@@ -444,17 +486,21 @@ rule, exit codes, and rollback limits.
 
 ## Supported actions
 
-The bridge dispatches every Orbit action type. Each handler asks your agent for one JSON object.
+The bridge handles every action kind Orbit queues. Agent actions ask your agent for one
+JSON object through `ORBIT_AGENT_CMD`; native workflow actions are carried out by the
+bridge itself against the runtime's own scheduler.
+
+### Agent actions
 
 | Action | What the agent is asked for | What the bridge does |
 |---|---|---|
 | `work.plan` | `{reply, plan:{goal,rationale,steps}, state:"awaiting_direction"}` | posts the plan to `/work/:id/agent-result` |
-| `work.explore` | `{reply, brief, state:"exploring"}` | posts the exploration result |
+| `work.explore` | `{reply, plan?}` — the same Work JSON contract (a plan when there is one; `state:"awaiting_feedback"` when waiting on the person) | posts the turn to `/work/:id/agent-result` |
 | `work.execute` | `{reply, result:{summary,verified,links,remaining}, state:"completed"}` | posts the result |
 | `artifact.feedback` | `{reply, markdown, dispositions[]}` | creates a revision, completes the action |
 | `artifact.workflow` | revision or `{reply, review:{summary,findings[]}}` for review workflows | creates a revision or posts a review |
 | `artifact.masthead` | `{reply, asset:{filename,mime,dataBase64}}` | uploads the image and marks it active |
-| `artifact.publish` | `{reply, publication:{url}}` | records the publication — **requires `ORBIT_PUBLISH_ENABLED=1`** |
+| `artifact.publish` | `{reply, publication:{url,status:"published"}}` | records the publication — **requires `ORBIT_PUBLISH_ENABLED=1`** |
 | `inbox.decision` | `{reply}` | carries out the approved inbox action and reports |
 | `metrics.setup` | `{reply, state:"completed"\|"needs_input"\|"failed"}` | completes the action with the two-sentence reply, or reports `needs_input` with the one access step; a declared failure is reported as failed (retryable only with `continue:true`) |
 
@@ -479,3 +525,23 @@ Notes:
 - Publishing is disabled by default. It only runs when the operator sets `ORBIT_PUBLISH_ENABLED=1` **and** the action carries `options.confirm = true`.
 - Artifact writes require a runner key with `artifacts:write`. A runner key scoped only to `agent:run` can read the queue and complete Work sessions but cannot create revisions.
 - The bridge never invents results: if your agent fails, the error is reported back to Orbit and the action can be retried.
+
+### Native workflow actions
+
+`workflow.*` actions never invoke the agent. The bridge translates each one into an
+idempotent operation on the runtime's own scheduler (`openclaw cron` or `hermes cron`),
+reports the scheduler's observed state back to Orbit
+(`POST /api/v1/workflow-installations/:id/verify`), which is what makes a workflow
+active, and completes the action with what the runtime said. The observation contract
+is [`docs/native-scheduling.md`](docs/native-scheduling.md).
+
+| Action | What the bridge does |
+|---|---|
+| `workflow.install` | installs the bundled skill when missing and creates or updates the runtime's native schedule |
+| `workflow.adopt` | registers the person's existing native job by id and fingerprint, changing nothing about it |
+| `workflow.update` | edits the installed native schedule in place to match the updated desired configuration |
+| `workflow.reconcile` | runs the same ensure path to repair drift from the desired configuration |
+| `workflow.pause` / `workflow.resume` | disables or enables the native job |
+| `workflow.remove` | removes the native schedule this workflow installed (an adopted job is only unregistered) |
+| `workflow.unregister` | removes the Orbit registration and leaves the person's own job running |
+| `workflow.run` | triggers one run of the native job now |
