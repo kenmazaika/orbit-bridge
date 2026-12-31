@@ -146,9 +146,16 @@ agent and posts the result to `POST /api/v1/connections/readiness`:
     "linger": true,
     "reboot_verified": false
   },
-  "workflows": 6
+  "workflows": 6,
+  "metrics_support": true,
+  "cli_version": "0.2.0"
 }
 ```
+
+`metrics_support` is `true` only when the installed `orbit` CLI knows the metrics commands
+(`orbit version --json` reports `supports_metrics`, or `orbit --version` is `>= 0.2.0`).
+`false` with `cli_version: null` means no usable `orbit` CLI was found. Point
+`ORBIT_CLI_BIN` at a specific binary to override the resolved `orbit`.
 
 Orbit derives four separate claims from it, and never shows a green state from a process
 being alive or an HTTP 200:
@@ -299,27 +306,31 @@ delivery outcome are the runtime's reports. The observation contract, the
 status → evidence table, the DST rules and exactly what was verified (and what was
 not) are in [docs/native-scheduling.md](docs/native-scheduling.md).
 
-`skills/` ships the three starter workflows — `research-brief`, `document-review`,
-`working-draft` — plus `orbit` itself, which teaches the CLI commands, and the four
-proactive workflows the Orbit library offers:
+`skills/` ships the Orbit guidance skill (`orbit`) and three starter skills, each
+declaring its own workflow in front matter:
 
-| Skill | Version | Default schedule | Destination |
-| --- | --- | --- | --- |
-| `personal-strategist` | 1.1.0 | daily, 07:30 local | Feed |
-| `curiosity-loop` | 1.1.0 | daily, 08:00 local | Feed |
-| `quick-wins` | 1.1.0 | daily, 09:00 local | Inbox |
-| `papercut-finder` | 1.1.0 | weekly, Monday 09:00 local | Inbox |
+| Skill | What it is |
+| --- | --- |
+| `orbit` | Orbit's agent guidance: routing, delivery contract, metrics and the Daily Report |
+| `research-brief` | explore workflow — research a question into a brief |
+| `document-review` | explore workflow — review a document against its stated purpose |
+| `working-draft` | artifact workflow — draft and revise a working document |
 
-These four are what Orbit's **enable this workflow** action installs. When the workspace
-enables a workflow, the bridge copies the bundled package out of `skills/` into the agent's
-own skill root (`$HERMES_HOME/skills` or `$OPENCLAW_WORKSPACE/skills`) and then configures
-that runtime's schedule. You do not copy them by hand for that path, and an existing
+Orbit no longer ships default proactive workflows. The four retired proactive workflow
+packages are kept under `archived/skills/` for existing installs and history, outside the
+shipped bundle and outside every catalog scan, so a fresh install never receives them. The
+Daily Report and tracked metrics are built into Orbit and taught by the `orbit` skill; they
+are not scheduled workflow packages.
+
+When a workspace enables a catalog workflow, the bridge copies the bundled package out of
+`skills/` into the agent's own skill root (`$HERMES_HOME/skills` or
+`$OPENCLAW_WORKSPACE/skills`) and then configures that runtime's schedule. An existing
 installed copy is never overwritten — a local edit belongs to the person who made it.
 
 ### The `orbit` guidance skill
 
 `skills/orbit/` is the single canonical source of Orbit's agent guidance — versioned
-(`version: 2.1.0` in its front matter) and shipped here, not served from Orbit. It teaches an
+(`version: 2.2.0` in its front matter) and shipped here, not served from Orbit. It teaches an
 agent which Orbit surface an outcome belongs on (**Files**, **Inbox**, **Work**, **Artifacts**,
 **Feed**, and the agent's own durable storage), default ordinary execution (no skill, no
 Artifact), atomic yesable items and meaningful groupings, the structured delivery contract
@@ -362,7 +373,7 @@ its own regression `tests/`). Its content hash is computed over the package tree
 fresh checkout can prove it received exactly the published bytes:
 
 ```bash
-node -e "import('./lib/native-schedule.mjs').then(m=>console.log(m.inspectSkill('skills/personal-strategist').contentHash))"
+node -e "import('./lib/native-schedule.mjs').then(m=>console.log(m.inspectSkill('skills/research-brief').contentHash))"
 ```
 
 ## Durable files
@@ -445,9 +456,25 @@ The bridge dispatches every Orbit action type. Each handler asks your agent for 
 | `artifact.masthead` | `{reply, asset:{filename,mime,dataBase64}}` | uploads the image and marks it active |
 | `artifact.publish` | `{reply, publication:{url}}` | records the publication — **requires `ORBIT_PUBLISH_ENABLED=1`** |
 | `inbox.decision` | `{reply}` | carries out the approved inbox action and reports |
+| `metrics.setup` | `{reply, state:"completed"\|"needs_input"\|"failed"}` | completes the action with the two-sentence reply, or reports `needs_input` with the one access step; a declared failure is reported as failed (retryable only with `continue:true`) |
 
 Notes:
 
+- `metrics.setup` is the only metric-related action kind. The prompt carries the same six steps
+  the Orbit setup instruction renders, the existing tracked groups, the minimum `orbit` CLI
+  version (`0.2.0`) and the Orbit base URL; it never contains a credential or credential path.
+  The bridge itself writes no measurement or observation — the agent does, through
+  `orbit metrics measure` / `orbit metrics observe` — so a reply without an observation leaves
+  the group `Setting up` on the server.
+- Readiness carries `cli_version` (from `orbit --version`) and `metrics_support` (`true` only
+  when `orbit version --json` reports `supports_metrics` or the version is `>= 0.2.0`) so Orbit
+  can ask a person whose paired agent predates tracking to re-pair. Set `ORBIT_CLI_BIN` to
+  probe a specific binary.
+- When a source needs a sign-in or key, the agent reports the one access step (`needs_input`)
+  and records the affected metrics as needing access; the group then reads `Needs access` until a
+  real reading arrives. No credential is ever stored in Orbit or sent in a message. The report
+  itself is assembled by Orbit from the stored measurements and appears in Feed and under Daily
+  report; an agent may publish the day's narrative with `orbit report publish`.
 - Claims are fenced and completions are idempotent, so restarting the bridge cannot double-execute an action.
 - Publishing is disabled by default. It only runs when the operator sets `ORBIT_PUBLISH_ENABLED=1` **and** the action carries `options.confirm = true`.
 - Artifact writes require a runner key with `artifacts:write`. A runner key scoped only to `agent:run` can read the queue and complete Work sessions but cannot create revisions.

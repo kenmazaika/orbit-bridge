@@ -106,19 +106,13 @@ test('an installed service keeps its own root first', () => {
 // `readSkillWorkflow()` used to return only the presentation fields, so every row the bridge
 // ever synced had `content_hash = NULL`. The distribution contract (§11) reads a null hash as
 // *unknown*, never *current* — so Orbit could never say that an installed workflow was up to
-// date, even for a byte-identical package. These tests pin the four properties that make the
-// value trustworthy: it is the canonical §6.4 hash, it follows the bytes, it is the published
-// identity of the four shipped workflows, and a declaration the endpoint would reject is
-// downgraded to unknown rather than forwarded as a 400 that blanks the whole picker.
+// date, even for a byte-identical package. These tests pin the properties that make the value
+// trustworthy: it is the canonical §6.4 hash, it follows the bytes, it is the published
+// identity of shipped bundle skills, the retired proactive workflows are not discovered from
+// the bundle, and a declaration the endpoint would reject is downgraded to unknown rather
+// than forwarded as a 400 that blanks the whole picker.
 
-const PUBLISHED = {
-  'personal-strategist': 'sha256:ab91480ffa97e8b9dfee0dfad5aefa4575ab07a2cc24dbe4c4c914a4aa3739df',
-  'curiosity-loop': 'sha256:bfb075e7a5328a8fc6d385b5433f404473926a3429113564517b3f4f9efed07e',
-  'quick-wins': 'sha256:4a12b2d4b18aba982cc431e0303f3454990c965745150b86e51d463331b1ef84',
-  'papercut-finder': 'sha256:627f843c4748d7800a222e7f2c02dbec75c0dae668c807d886aed5d7b96f52b9',
-};
-// All four ship at 1.1.0: the delivery contract (D4/D10) plus each package's own fix.
-const PUBLISHED_VERSION = '1.1.0';
+const RETIRED = ['personal-strategist', 'curiosity-loop', 'quick-wins', 'papercut-finder'];
 const SKILLS_DIR = new URL('../skills/', import.meta.url).pathname;
 // Mirrors `syncWorkflows()` in orbit/worker/objects/workflows.ts. Failing either one rejects the
 // *whole* catalog, so the scan must never emit a value that does not match.
@@ -213,22 +207,29 @@ test('an unreadable package reports an unknown hash instead of failing the scan'
   }
 });
 
-test('the four shipped workflows report their published version and hash through the catalog', () => {
+test('the retired proactive workflows are not discovered from the shipped bundle', () => {
   const found = new Map(discoverWorkflows([SKILLS_DIR]).workflows.map((w) => [w.skill, w]));
-  for (const [skill, hash] of Object.entries(PUBLISHED)) {
-    const w = found.get(skill);
-    assert.ok(w, `${skill} is not discovered by the catalog`);
-    assert.equal(w.version, PUBLISHED_VERSION, `${skill} must report its published version`);
-    assert.equal(w.contentHash, hash, `${skill} must report its published §6.4 hash`);
+  for (const skill of RETIRED) {
+    assert.equal(found.get(skill), undefined, `${skill} must not be discovered by the catalog`);
+  }
+  for (const skill of ['research-brief', 'document-review', 'working-draft']) {
+    assert.ok(found.get(skill), `${skill} must still be discovered from the shipped bundle`);
   }
 });
 
 test('the catalog the bridge posts to /workflows/sync carries version and contentHash', async () => {
   const tempHome = mkdtempSync(join(tmpdir(), 'orbit-sync-'));
   const skills = join(tempHome, 'skills');
-  for (const skill of Object.keys(PUBLISHED)) {
-    cpSync(join(SKILLS_DIR, skill), join(skills, skill), { recursive: true });
-  }
+  mkdirSync(skills, { recursive: true });
+  const fixture = writeSkill(skills, 'sync-sample', [
+    'name: sync-sample',
+    'description: A synced workflow fixture',
+    'version: 2.0.0',
+    'metadata:',
+    '  orbit:',
+    '    workflow: explore',
+  ]);
+  const fixtureHash = skillContentHash(fixture);
 
   const saved = ['HOME', 'HERMES_HOME', 'OPENCLAW_STATE_DIR'].map((k) => [k, process.env[k]]);
   const realFetch = globalThis.fetch;
@@ -238,7 +239,7 @@ test('the catalog the bridge posts to /workflows/sync carries version and conten
   process.env.OPENCLAW_STATE_DIR = join(tempHome, '.openclaw');
   globalThis.fetch = async (url, opts = {}) => {
     posts.push({ url: String(url), method: opts.method || 'GET', body: JSON.parse(opts.body || '{}') });
-    return new Response(JSON.stringify({ ok: true, synced: 4, deactivated: 0 }), {
+    return new Response(JSON.stringify({ ok: true, synced: 1, deactivated: 0 }), {
       status: 200, headers: { 'content-type': 'application/json' },
     });
   };
@@ -256,15 +257,13 @@ test('the catalog the bridge posts to /workflows/sync carries version and conten
   assert.match(post.url, /\/workflows\/sync$/);
   assert.equal(post.method, 'POST');
   assert.equal(post.body.complete, true);
-  assert.equal(post.body.workflows.length, 4);
-  for (const w of post.body.workflows) {
-    assert.equal(w.version, PUBLISHED_VERSION, `${w.skill}: version missing from the synced payload`);
-    assert.equal(w.contentHash, PUBLISHED[w.skill], `${w.skill}: published hash missing from the synced payload`);
-    // The extra fields must be additive: every pre-existing field still has to be there, and the
-    // new ones must pass the validation the endpoint applies to them.
-    assert.ok(w.label && w.description && w.workflow && w.resultKind && w.path, `${w.skill}: payload lost a field`);
-    assert.match(w.version, SEMVER);
-    assert.match(w.contentHash, HASH_RE);
-  }
+  assert.equal(post.body.workflows.length, 1);
+  const [w] = post.body.workflows;
+  assert.equal(w.skill, 'sync-sample');
+  assert.equal(w.version, '2.0.0', 'version missing from the synced payload');
+  assert.equal(w.contentHash, fixtureHash, 'canonical hash missing from the synced payload');
+  assert.ok(w.label && w.description && w.workflow && w.resultKind && w.path, 'payload lost a field');
+  assert.match(w.version, SEMVER);
+  assert.match(w.contentHash, HASH_RE);
+  assert.doesNotMatch(JSON.stringify(post.body), /personal[-_ ]strategist|curiosity[-_ ]loop|quick[-_ ]wins|papercut[-_ ]finder/i);
 });
-
